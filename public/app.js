@@ -15,10 +15,34 @@ const state = {
   modalCamId: null,
   modalTimer: null,
   skylineTimer: null,
+  fbCategory: 'Feature Idea',
+  diaryTab: 'habits',
+  toastTimer: null,
 };
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
+
+// ---------- Lightweight 30-Day Habit Tracker & Toast ----------
+function trackEvent(kind, target = '', detail = '') {
+  try {
+    fetch('/api/event', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ kind, target, detail }),
+      keepalive: true,
+    }).catch(() => {});
+  } catch (_) {}
+}
+
+function showToast(msg, isError = false) {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.style.borderColor = isError ? 'rgba(255, 69, 58, 0.55)' : 'rgba(48, 209, 88, 0.45)';
+  el.classList.remove('hidden');
+  clearTimeout(state.toastTimer);
+  state.toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
+}
 
 // ---------- Clock ----------
 function updateClock() {
@@ -75,6 +99,7 @@ $$('.layer-toggles .chip[data-layer]').forEach((btn) => {
     const key = btn.dataset.layer;
     state.layersVisible[key] = !state.layersVisible[key];
     btn.classList.toggle('active', state.layersVisible[key]);
+    trackEvent('layer_toggle', key, state.layersVisible[key] ? 'on' : 'off');
     if (key === 'cameras') state.layersVisible.cameras ? cameraLayer.addTo(map) : map.removeLayer(cameraLayer);
     if (key === 'aircraft') state.layersVisible.aircraft ? aircraftLayer.addTo(map) : map.removeLayer(aircraftLayer);
     if (key === 'seismic') state.layersVisible.seismic ? seismicLayer.addTo(map) : map.removeLayer(seismicLayer);
@@ -104,6 +129,7 @@ $('#btnRadarPlay').addEventListener('click', () => {
   state.radar.playing = !state.radar.playing;
   btn.classList.toggle('active', state.radar.playing);
   btn.textContent = state.radar.playing ? '⏸ Loop' : '▶ Loop';
+  if (state.radar.playing) trackEvent('radar_loop', 'play');
   clearInterval(state.radar.timer);
   if (state.radar.playing) {
     state.radar.timer = setInterval(() => {
@@ -201,6 +227,7 @@ $$('#camFilters .chip').forEach((btn) => {
     $$('#camFilters .chip').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     state.camFilter = btn.dataset.filter;
+    trackEvent('camera_filter', state.camFilter);
     applyCameraFilter();
   });
 });
@@ -214,6 +241,7 @@ function openCameraModal(camId) {
   const cam = state.cameras.find((c) => c.id === camId);
   if (!cam) return;
   state.modalCamId = camId;
+  trackEvent('camera_open', cam.title, String(cam.id));
   $('#modalCamTitle').textContent = cam.title;
   $('#modalCamMeta').textContent = `MDOT CAM #${cam.id} · ${cam.distMi} MI FROM DOWNTOWN · ${cam.direction || 'LIVE FEED'}`;
   const updateImg = () => {
@@ -276,6 +304,7 @@ function renderSkylineMosaic() {
 }
 
 function openSkylineModal() {
+  trackEvent('skyline_scan', '6-cam');
   renderSkylineMosaic();
   clearInterval(state.skylineTimer);
   state.skylineTimer = setInterval(() => {
@@ -302,7 +331,12 @@ $('#btnCloseSkyline').addEventListener('click', closeSkylineModal);
 $('#skylineModalBackdrop').addEventListener('click', closeSkylineModal);
 
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') { closeCameraModal(); closeSkylineModal(); }
+  if (e.key === 'Escape') {
+    closeCameraModal();
+    closeSkylineModal();
+    closeDiaryModal();
+    closeFeedbackModal();
+  }
   if (state.modalCamId != null && e.key === 'ArrowRight') stepModalCam(1);
   if (state.modalCamId != null && e.key === 'ArrowLeft') stepModalCam(-1);
 });
@@ -467,6 +501,8 @@ async function loadAirspace() {
       .join('');
     list.querySelectorAll('.feed-row').forEach((row) => {
       row.addEventListener('click', () => {
+        const flight = row.querySelector('.title')?.textContent?.trim() || '';
+        trackEvent('aircraft_focus', flight);
         map.flyTo([Number(row.dataset.lat), Number(row.dataset.lon)], 12, { duration: 0.8 });
       });
     });
@@ -554,6 +590,7 @@ $$('.news-section .chip[data-news]').forEach((btn) => {
     $$('.news-section .chip[data-news]').forEach((b) => b.classList.remove('active'));
     btn.classList.add('active');
     state.newsFilter = btn.dataset.news;
+    trackEvent('news_filter', state.newsFilter);
     renderNews();
   });
 });
@@ -600,22 +637,284 @@ function updateBoomBanner() {
 }
 
 $('#btnBoomCheck').addEventListener('click', () => {
+  const willOpen = $('#boomBanner').classList.contains('hidden');
   $('#boomBanner').classList.toggle('hidden');
+  if (willOpen) trackEvent('boom_check', 'banner');
   updateBoomBanner();
 });
 $('#btnCloseBoom').addEventListener('click', () => $('#boomBanner').classList.add('hidden'));
 
+// Track external dispatch & community quick-links
+$$('.qlink, .boom-actions a').forEach((a) => {
+  a.addEventListener('click', () => {
+    const label = a.querySelector('strong')?.textContent?.trim() || a.textContent.trim();
+    trackEvent('quick_link', label);
+  });
+});
+
+// ---------- 30-Day Diary Modal ----------
+const KIND_LABELS = {
+  page_view: 'Dashboard Visits',
+  camera_open: 'Camera Views',
+  camera_filter: 'Corridor Filters',
+  boom_check: 'Boom Checks',
+  skyline_scan: 'Skyline Smoke Scans',
+  layer_toggle: 'Map Layer Toggles',
+  radar_loop: 'Radar Loops',
+  news_filter: 'News Filters',
+  aircraft_focus: 'Aircraft Focuses',
+  quick_link: 'Scanner & Portal Clicks',
+  manual_sync: 'Manual Syncs',
+};
+
+function renderBarList(el, rows, labelKey, emptyMsg) {
+  if (!rows?.length) {
+    el.innerHTML = `<p class="muted-empty">${emptyMsg}</p>`;
+    return;
+  }
+  const max = Math.max(...rows.map((r) => r.count), 1);
+  el.innerHTML = rows
+    .map((r) => {
+      const pct = Math.max(4, Math.round((r.count / max) * 100));
+      const label = labelKey === 'kind' ? (KIND_LABELS[r.kind] || r.kind) : r[labelKey];
+      return `
+        <div class="bar-row">
+          <div class="bar-meta">
+            <span class="lbl" title="${escapeHtml(label)}">${escapeHtml(label)}</span>
+            <span class="cnt tabular">${r.count}</span>
+          </div>
+          <div class="bar-track"><div class="bar-fill" style="width:${pct}%"></div></div>
+        </div>`;
+    })
+    .join('');
+}
+
+function fmtEst(unixSec) {
+  if (!unixSec) return '—';
+  return new Date(unixSec * 1000).toLocaleString('en-US', {
+    timeZone: 'America/Detroit',
+    month: 'short',
+    day: 'numeric',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function catClass(cat) {
+  if (cat === 'Boom Report') return 'boom';
+  if (cat === 'Bug') return 'bug';
+  if (cat === 'Camera Request') return 'camera';
+  if (cat === 'Feature Idea') return 'feature';
+  return '';
+}
+
+async function loadDiary() {
+  try {
+    const data = await fetch('/api/diary').then((r) => r.json());
+    const h = data.habits || {};
+    const c = data.cityDiary || {};
+    const fb = data.feedback || {};
+
+    $('#diaryFbCount').textContent = fb.total ?? 0;
+
+    // Tab 1: Habits
+    const topKind = h.byKind?.[0] ? (KIND_LABELS[h.byKind[0].kind] || h.byKind[0].kind) : '—';
+    $('#habitStats').innerHTML = `
+      <div class="mini-stat"><span class="k">30d Interactions</span><strong class="tabular">${h.totalEvents ?? 0}</strong></div>
+      <div class="mini-stat"><span class="k">Active Days</span><strong class="tabular">${h.activeDays ?? 0} / 30</strong></div>
+      <div class="mini-stat"><span class="k">Top Action</span><strong>${escapeHtml(topKind)}</strong></div>
+      <div class="mini-stat"><span class="k">Feedback Logged</span><strong class="tabular">${fb.total ?? 0}</strong></div>
+    `;
+    renderBarList($('#habitTopCams'), h.topCameras, 'camera', 'Click any camera tile or map pin to build your top cameras list.');
+    renderBarList($('#habitTopFilters'), h.topFilters, 'label', 'Use corridor filters or dispatch links to track your go-to checks.');
+    renderBarList($('#habitByKind'), h.byKind, 'kind', 'No interactions recorded yet.');
+
+    const hourly = h.hourlyEst || Array(24).fill(0);
+    const maxHr = Math.max(...hourly, 1);
+    $('#habitHourly').innerHTML = hourly
+      .map((cnt, hr) => {
+        const pct = cnt > 0 ? Math.max(10, Math.round((cnt / maxHr) * 100)) : 5;
+        const hrLabel = hr === 0 ? '12 AM' : hr < 12 ? `${hr} AM` : hr === 12 ? '12 PM' : `${hr - 12} PM`;
+        return `<div class="hour-bar ${cnt === 0 ? 'empty' : ''}" style="height:${pct}%" title="${hrLabel} EST: ${cnt} event(s)"></div>`;
+      })
+      .join('');
+
+    // Tab 2: City Diary
+    $('#cityDiaryStats').innerHTML = `
+      <div class="mini-stat"><span class="k">30d Snapshots</span><strong class="tabular">${c.snapshotCount ?? 0}</strong></div>
+      <div class="mini-stat"><span class="k">30d Low Temp</span><strong class="tabular">${c.minTempF != null ? Math.round(c.minTempF) + '°F' : '—'}</strong></div>
+      <div class="mini-stat"><span class="k">Peak Frost Risk</span><strong class="tabular">${c.maxFrostScore != null ? c.maxFrostScore + ' / 100' : '—'}</strong></div>
+      <div class="mini-stat"><span class="k">Peak US AQI</span><strong class="tabular">${c.maxAqi != null ? c.maxAqi : '—'}</strong></div>
+    `;
+
+    const snaps = c.recent || [];
+    if (!snaps.length) {
+      $('#cityDiaryRows').innerHTML = `<tr><td colspan="8" class="muted-empty">First 15-minute city telemetry snapshot is recording shortly…</td></tr>`;
+    } else {
+      $('#cityDiaryRows').innerHTML = snaps
+        .map(
+          (s) => `
+          <tr class="tabular">
+            <td>${escapeHtml(fmtEst(s.ts))}</td>
+            <td>${s.tempF != null ? Math.round(s.tempF) + '°F' : '—'}</td>
+            <td>${s.frostScore != null ? `${escapeHtml(s.frostLevel)} (${s.frostScore})` : '—'}</td>
+            <td>${s.aqi != null ? `${s.aqi}` : '—'}${s.pm25 != null ? ` · ${s.pm25}` : ''}</td>
+            <td>${s.riverFt != null ? s.riverFt.toFixed(2) + ' ft' : '—'}</td>
+            <td>${s.kp != null ? s.kp.toFixed(1) : '—'}</td>
+            <td>${s.acCount != null ? `${s.acCount} (${s.lowFlyers ?? 0} low)` : '—'}</td>
+            <td>${s.localQuakes != null ? s.localQuakes : '—'}</td>
+          </tr>`
+        )
+        .join('');
+    }
+
+    // Tab 3: Feedback Inbox
+    const items = fb.items || [];
+    if (!items.length) {
+      $('#diaryFeedbackList').innerHTML = `<p class="muted-empty">No feedback logged yet. Click "+ Leave Feedback" to drop a note, camera request, or boom report.</p>`;
+    } else {
+      $('#diaryFeedbackList').innerHTML = items
+        .map(
+          (item) => `
+          <div class="fb-card">
+            <div class="fb-card-top">
+              <div class="fb-card-tags">
+                <span class="fb-cat-tag ${catClass(item.category)}">${escapeHtml(item.category)}</span>
+                ${item.neighborhood ? `<span class="meta">${escapeHtml(item.neighborhood)}</span>` : ''}
+              </div>
+              <span class="muted tabular" style="font-size:0.7rem">${escapeHtml(fmtEst(item.ts))}</span>
+            </div>
+            <div class="fb-card-msg">${escapeHtml(item.message)}</div>
+            ${item.context ? `<div class="fb-card-ctx">${escapeHtml(item.context)}</div>` : ''}
+          </div>`
+        )
+        .join('');
+    }
+  } catch (e) {
+    showToast('Failed to load 30-day diary', true);
+  }
+}
+
+function setDiaryTab(tab) {
+  state.diaryTab = tab;
+  $$('#diaryTabs .seg-tab').forEach((b) => b.classList.toggle('active', b.dataset.tab === tab));
+  $('#paneHabits').classList.toggle('hidden', tab !== 'habits');
+  $('#paneCity').classList.toggle('hidden', tab !== 'city');
+  $('#paneFeedback').classList.toggle('hidden', tab !== 'feedback');
+}
+
+function openDiaryModal(tab = 'habits') {
+  setDiaryTab(tab);
+  $('#diaryModal').classList.remove('hidden');
+  loadDiary();
+}
+
+function closeDiaryModal() {
+  $('#diaryModal').classList.add('hidden');
+}
+
+$('#btnDiary').addEventListener('click', () => openDiaryModal('habits'));
+$('#btnDiaryRefresh').addEventListener('click', loadDiary);
+$('#btnCloseDiary').addEventListener('click', closeDiaryModal);
+$('#diaryModalBackdrop').addEventListener('click', closeDiaryModal);
+$$('#diaryTabs .seg-tab').forEach((btn) => {
+  btn.addEventListener('click', () => setDiaryTab(btn.dataset.tab));
+});
+$('#btnDiaryNewFeedback').addEventListener('click', () => {
+  closeDiaryModal();
+  openFeedbackModal();
+});
+
+// ---------- Feedback Modal ----------
+function buildFeedbackContext() {
+  const parts = [`filter=${state.camFilter}`];
+  const fq = state.telemetry?.frostQuake;
+  if (fq) parts.push(`frost=${fq.level}(${fq.score})`);
+  const wx = state.telemetry?.weather;
+  if (wx?.tempF != null) parts.push(`temp=${Math.round(wx.tempF)}F`);
+  if (state.airspace) parts.push(`ac=${state.airspace.count}`);
+  return parts.join(' · ');
+}
+
+function openFeedbackModal() {
+  $('#fbContextHint').textContent = `Context: ${buildFeedbackContext()}`;
+  $('#feedbackModal').classList.remove('hidden');
+  setTimeout(() => $('#fbMessage').focus(), 40);
+}
+
+function closeFeedbackModal() {
+  $('#feedbackModal').classList.add('hidden');
+}
+
+$('#btnFeedback').addEventListener('click', openFeedbackModal);
+$('#btnCloseFeedback').addEventListener('click', closeFeedbackModal);
+$('#btnCancelFeedback').addEventListener('click', closeFeedbackModal);
+$('#feedbackModalBackdrop').addEventListener('click', closeFeedbackModal);
+
+$$('#fbCategories .chip').forEach((btn) => {
+  btn.addEventListener('click', () => {
+    $$('#fbCategories .chip').forEach((b) => b.classList.remove('active'));
+    btn.classList.add('active');
+    state.fbCategory = btn.dataset.cat;
+  });
+});
+
+$('#fbMessage').addEventListener('input', (e) => {
+  $('#fbCharCount').textContent = `${e.target.value.length} / 1500`;
+});
+
+$('#feedbackForm').addEventListener('submit', async (e) => {
+  e.preventDefault();
+  const message = $('#fbMessage').value.trim();
+  const neighborhood = $('#fbNeighborhood').value.trim();
+  if (message.length < 3) {
+    showToast('Please enter at least 3 characters.', true);
+    return;
+  }
+  const btn = $('#btnSubmitFeedback');
+  btn.disabled = true;
+  btn.textContent = 'Saving…';
+  try {
+    const res = await fetch('/api/feedback', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        category: state.fbCategory,
+        message,
+        neighborhood,
+        context: buildFeedbackContext(),
+      }),
+    });
+    if (!res.ok) {
+      const err = await res.json().catch(() => ({}));
+      throw new Error(err.error || 'Failed to save feedback');
+    }
+    $('#fbMessage').value = '';
+    $('#fbNeighborhood').value = '';
+    $('#fbCharCount').textContent = '0 / 1500';
+    closeFeedbackModal();
+    showToast('Feedback saved to Observatory log ✓');
+  } catch (err) {
+    showToast(err.message || 'Could not save feedback', true);
+  } finally {
+    btn.disabled = false;
+    btn.textContent = 'Submit Feedback';
+  }
+});
+
 // ---------- Sync All & Auto-Refresh Loops ----------
-async function syncAll() {
+async function syncAll(manual = false) {
+  if (manual) trackEvent('manual_sync', 'topbar');
   const btn = $('#btnRefreshAll');
   btn.textContent = '↻ Syncing…';
   await Promise.allSettled([loadCameras(), loadTelemetry(), loadAirspace(), loadSeismic(), loadRadar(), loadNews()]);
   btn.textContent = '↻ Sync';
 }
 
-$('#btnRefreshAll').addEventListener('click', syncAll);
+$('#btnRefreshAll').addEventListener('click', () => syncAll(true));
 
-syncAll();
+trackEvent('page_view', 'dashboard');
+syncAll(false);
 setInterval(loadAirspace, 12000);
 setInterval(refreshVisibleCameraImages, 15000);
 setInterval(loadTelemetry, 120000);

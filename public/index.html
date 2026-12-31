@@ -30,6 +30,12 @@
       <button class="pill-btn" id="btnSkylineWall" title="Open 6-camera downtown skyline smoke scan">
         Skyline Scan
       </button>
+      <button class="pill-btn subtle" id="btnDiary" title="30-day rolling usage habits & city telemetry diary">
+        ◷ 30d Diary
+      </button>
+      <button class="pill-btn subtle" id="btnFeedback" title="Report a boom or suggest an improvement">
+        ✎ Feedback
+      </button>
       <button class="pill-btn subtle" id="btnRefreshAll" title="Refresh all feeds now">
         ↻ Sync
       </button>
@@ -374,6 +380,141 @@
       <div class="skyline-mosaic" id="skylineMosaic"></div>
     </div>
   </div>
+
+  <!-- 30-Day Rolling Diary & Habits Modal -->
+  <div class="modal hidden" id="diaryModal" role="dialog" aria-modal="true" aria-label="30-Day Diary and Insights">
+    <div class="modal-backdrop" id="diaryModalBackdrop"></div>
+    <div class="modal-sheet wide diary-sheet glass">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow">30-DAY ROLLING DIARY · AUTO-PRUNED LOCAL SQLITE</span>
+          <h3>Observatory Habits, City Log &amp; Feedback</h3>
+        </div>
+        <div class="modal-actions">
+          <button class="pill-btn subtle" id="btnDiaryRefresh">↻ Refresh</button>
+          <button class="icon-close" id="btnCloseDiary" aria-label="Close">✕</button>
+        </div>
+      </div>
+
+      <div class="seg-tabs" id="diaryTabs" role="tablist">
+        <button class="seg-tab active" data-tab="habits" role="tab">Usage Habits</button>
+        <button class="seg-tab" data-tab="city" role="tab">City Diary (30d)</button>
+        <button class="seg-tab" data-tab="feedback" role="tab">Feedback Inbox <span id="diaryFbCount" class="badge-num">0</span></button>
+      </div>
+
+      <div class="diary-body">
+        <!-- Tab 1: Usage Habits -->
+        <div class="diary-pane" id="paneHabits">
+          <div class="stat-grid-4" id="habitStats"></div>
+          <div class="diary-cols">
+            <div class="diary-panel">
+              <div class="section-subhead"><span>Most Checked Cameras (30d)</span><span class="muted">Clicks</span></div>
+              <div class="bar-list" id="habitTopCams"></div>
+              <div class="divider"></div>
+              <div class="section-subhead"><span>Top Corridors &amp; Quick Links</span><span class="muted">Clicks</span></div>
+              <div class="bar-list" id="habitTopFilters"></div>
+            </div>
+            <div class="diary-panel">
+              <div class="section-subhead"><span>Feature Usage Breakdown</span><span class="muted">Events</span></div>
+              <div class="bar-list" id="habitByKind"></div>
+              <div class="divider"></div>
+              <div class="section-subhead"><span>Peak Activity by Hour (Grand Rapids EST)</span><span class="muted">24h</span></div>
+              <div class="hour-chart" id="habitHourly"></div>
+              <div class="hour-axis"><span>12a</span><span>6a</span><span>12p</span><span>6p</span><span>11p</span></div>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 2: City Telemetry Diary -->
+        <div class="diary-pane hidden" id="paneCity">
+          <div class="stat-grid-4" id="cityDiaryStats"></div>
+          <div class="diary-panel">
+            <div class="section-subhead">
+              <span>15-Minute Observatory Snapshots (Most Recent 24)</span>
+              <span class="muted">Retained 30 days</span>
+            </div>
+            <div class="diary-table-wrap">
+              <table class="diary-table">
+                <thead>
+                  <tr>
+                    <th>Time (EST)</th>
+                    <th>Temp</th>
+                    <th>Frost Risk</th>
+                    <th>AQI / PM2.5</th>
+                    <th>Grand River</th>
+                    <th>Kp</th>
+                    <th>Airspace</th>
+                    <th>Quakes</th>
+                  </tr>
+                </thead>
+                <tbody id="cityDiaryRows"></tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Feedback Inbox -->
+        <div class="diary-pane hidden" id="paneFeedback">
+          <div class="fb-inbox-head">
+            <span class="subcopy">All feedback &amp; boom reports are stored permanently so we can improve the observatory.</span>
+            <button class="pill-btn accent-sky" id="btnDiaryNewFeedback">+ Leave Feedback</button>
+          </div>
+          <div class="fb-list" id="diaryFeedbackList"></div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- Feedback Modal -->
+  <div class="modal hidden" id="feedbackModal" role="dialog" aria-modal="true" aria-label="Send Feedback">
+    <div class="modal-backdrop" id="feedbackModalBackdrop"></div>
+    <div class="modal-sheet fb-sheet glass">
+      <div class="modal-head">
+        <div>
+          <span class="eyebrow">GRAND RAPIDS OBSERVATORY</span>
+          <h3>Feedback &amp; Boom Reports</h3>
+        </div>
+        <button class="icon-close" id="btnCloseFeedback" aria-label="Close">✕</button>
+      </div>
+
+      <form id="feedbackForm" class="fb-form">
+        <div class="fb-field">
+          <label class="eyebrow">Category</label>
+          <div class="fb-cats" id="fbCategories">
+            <button type="button" class="chip active" data-cat="Feature Idea">Feature Idea</button>
+            <button type="button" class="chip" data-cat="Camera Request">Camera Request</button>
+            <button type="button" class="chip" data-cat="Boom Report">Boom Report</button>
+            <button type="button" class="chip" data-cat="Bug">Bug</button>
+            <button type="button" class="chip" data-cat="General">General</button>
+          </div>
+        </div>
+
+        <div class="fb-field">
+          <label class="eyebrow" for="fbNeighborhood">Neighborhood or Name (Optional)</label>
+          <input type="text" id="fbNeighborhood" maxlength="80" placeholder="e.g. Creston, Heritage Hill, Eastown, Ada…" autocomplete="off" />
+        </div>
+
+        <div class="fb-field">
+          <div class="section-subhead">
+            <label class="eyebrow" for="fbMessage">Details</label>
+            <span class="muted tabular" id="fbCharCount">0 / 1500</span>
+          </div>
+          <textarea id="fbMessage" rows="4" maxlength="1500" required placeholder="What should we add, fix, or investigate? If reporting a boom, include time & direction…"></textarea>
+        </div>
+
+        <div class="fb-footer">
+          <span class="subcopy" id="fbContextHint">Auto-logs current filter &amp; Frost Quake score.</span>
+          <div class="modal-actions">
+            <button type="button" class="pill-btn subtle" id="btnCancelFeedback">Cancel</button>
+            <button type="submit" class="pill-btn accent-sky" id="btnSubmitFeedback">Submit Feedback</button>
+          </div>
+        </div>
+      </form>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="toast glass hidden" id="toast" role="status" aria-live="polite"></div>
 
   <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js" crossorigin=""></script>
   <script type="module" src="/app.js"></script>

@@ -8,6 +8,10 @@ Dark-mode Apple-style Mission Control dashboard for **Grand Rapids / Kent County
 - **Seismic & Frost Quake (Cryoseism) Telemetry** (`USGS` regional events + `Open-Meteo` topsoil temp/moisture & 36h freeze-drop risk model)
 - **Weather, Doppler Radar & Smoke/AQI** (`NWS KGRR` obs + Kent County alerts, `RainViewer` animated radar, `Open-Meteo` US AQI / PM2.5 / PM10 / CO / Ozone)
 - **City Systems & Local News Wire** (`USGS 04119000` Grand River stage/flow, `NOAA SWPC` Aurora Kp index, `WOOD TV8` + `FOX 17` + `MLive GR` RSS with incident keyword tagging)
+- **30-Day Rolling Diary & In-App Feedback** (bundled SQLite in `${DATA_DIR}/observatory.db` with WAL mode):
+  - Lightweight anonymous interaction habits (top cameras, corridor filters, Boom Checks, Skyline Scans, 24h EST peak-activity chart) auto-pruned after 30 days
+  - Periodic 15-minute Grand Rapids telemetry diary (temp, Frost Quake risk, AQI/PM2.5, Grand River stage, Kp, aircraft/low flyers, local USGS quakes) auto-pruned after 30 days
+  - Built-in **Feedback** button (`Feature Idea`, `Camera Request`, `Boom Report`, `Bug`, `General`) persisted permanently and viewable in the **30d Diary** modal
 
 ## Local Run
 ```bash
@@ -21,17 +25,13 @@ docker compose -f compose.yml up -d --build
 ```
 - **Image:** Multi-stage `rust:1-bookworm` → `debian:bookworm-slim` (non-root `1000:1000`, `read_only: true`, `cap_drop: [ALL]`, built-in `HEALTHCHECK` via `/app/gr-observatory --healthcheck`)
 - **Health endpoint:** `GET /api/health`
+- **Persistent volume:** `gr-observatory-data:/data` (stores `observatory.db` — a few MB over 30 days)
 - **Port:** `4190` (configurable via `PORT` / `HOST`)
 - **Secrets required:** None (all upstream feeds are public, unauthenticated APIs)
 
-## Recommended `butts-lab` Container Specs (3–4 Users)
-Because the backend is a single compiled Rust binary (~6.3 MB) with shared in-memory TTL caching across all users and zero database/disk state:
-
-- **Proxmox LXC (if running dedicated LXC for Docker/app):**
-  - **vCPU:** `1 vCPU` *(plenty; uses <1% idle, brief <5% spikes during cache refreshes)*
-  - **RAM:** `256 MB` *(512 MB comfortable if running Docker engine inside the LXC; the Rust binary itself uses **~20–25 MB RSS** with all caches warm!)*
-  - **Disk:** `4 GB` *(8 GB if building Docker images locally inside the LXC; runtime image is only ~90 MB)*
-- **Docker Container Limits (if running on an existing Docker host LXC alongside other Argus apps):**
+## Recommended `butts-lab` Specs (3–4 Users)
+- **Dedicated VM (`gr-observatory`, VM 112):** `2 vCPU`, `1.5 GB RAM`, `16 GB` disk (Ubuntu 24.04 + Docker + QEMU guest agent)
+- **Docker Container Limits:**
   - **CPU limit:** `0.5` cores (`0.1` reservation)
-  - **Memory limit:** `128 MB` (`32 MB` reservation)
-  - **Storage / Volumes:** None (`read_only: true` — 100% stateless!)
+  - **Memory limit:** `160 MB` (`32 MB` reservation)
+  - **Storage / Volumes:** Named volume mounted at `/data` (`read_only: true` rootfs)

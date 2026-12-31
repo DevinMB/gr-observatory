@@ -1,4 +1,4 @@
-# Stage 1: Build hardened Grand Rapids Observatory Rust binary (pure rustls, zero OpenSSL runtime deps)
+# Stage 1: Build hardened Grand Rapids Observatory Rust binary (pure rustls + bundled SQLite)
 FROM rust:1-bookworm AS builder
 
 WORKDIR /build
@@ -30,6 +30,7 @@ ARG COMMIT=dev
 ENV HOST=0.0.0.0 \
     PORT=4190 \
     STATIC_DIR=/app/public \
+    DATA_DIR=/data \
     RUST_LOG=gr_observatory=info \
     APP_COMMIT=${COMMIT}
 
@@ -38,11 +39,12 @@ WORKDIR /app
 COPY --from=builder /build/target/release/gr-observatory /app/gr-observatory
 COPY public /app/public
 
-RUN chown -R 1000:1000 /app
+RUN mkdir -p /data && chown -R 1000:1000 /app /data
 
 USER 1000:1000
 
 EXPOSE 4190
+VOLUME ["/data"]
 
 HEALTHCHECK --interval=15s --timeout=5s --start-period=5s --retries=3 \
     CMD ["/app/gr-observatory", "--healthcheck"]

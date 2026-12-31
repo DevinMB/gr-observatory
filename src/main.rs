@@ -1,3 +1,5 @@
+mod diary;
+
 use std::{
     collections::{HashMap, HashSet},
     env,
@@ -12,8 +14,9 @@ use axum::{
     extract::{Path, State},
     http::{HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
-    routing::get,
+    routing::{get, post},
 };
+use diary::{DiaryStore, FeedbackIn, HabitEventIn, TelemetrySnapshot};
 use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -49,6 +52,7 @@ struct CacheEntry {
 struct AppState {
     http: Client,
     cache: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    diary: DiaryStore,
     started_at: Instant,
     commit: String,
     skyline_ids: Arc<HashSet<u64>>,
@@ -67,7 +71,7 @@ struct AppState {
 }
 
 impl AppState {
-    fn new() -> Self {
+    fn new(diary: DiaryStore) -> Self {
         let http = Client::builder()
             .timeout(Duration::from_secs(20))
             .connect_timeout(Duration::from_secs(10))
@@ -78,6 +82,7 @@ impl AppState {
         Self {
             http,
             cache: Arc::new(RwLock::new(HashMap::new())),
+            diary,
             started_at: Instant::now(),
             commit: env::var("APP_COMMIT").unwrap_or_else(|_| "dev".into()),
             skyline_ids: Arc::new(SKYLINE_PRIORITY_IDS.iter().copied().collect()),
@@ -196,6 +201,7 @@ async fn api_health(State(st): State<AppState>) -> impl IntoResponse {
         "service": "gr-observatory",
         "version": env!("CARGO_PKG_VERSION"),
         "commit": st.commit,
+        "diary": "ok",
         "uptimeSecs": st.started_at.elapsed().as_secs(),
     }))
 }
@@ -557,9 +563,8 @@ fn compute_frost_quake(hourly: Option<&Value>, current_temp_f: f64) -> Value {
     })
 }
 
-async fn api_telemetry(State(st): State<AppState>) -> Response {
-    let res = st
-        .cached("telemetry", Duration::from_secs(120), || async {
+async fn fetch_telemetry(st: &AppState) -> Result<Value, String> {
+    st.cached("telemetry", Duration::from_secs(120), || async {
             let om_wx_url = format!(
                 "https://api.open-meteo.com/v1/forecast?latitude={GR_LAT}&longitude={GR_LON}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,weather_code&hourly=temperature_2m,soil_temperature_0cm,soil_temperature_6cm,soil_moisture_0_to_1cm,precipitation&past_days=2&forecast_days=1&temperature_unit=fahrenheit&wind_speed_unit=mph"
             );
@@ -746,18 +751,19 @@ async fn api_telemetry(State(st): State<AppState>) -> Response {
                 "spaceWeather": space_weather,
             }))
         })
-        .await;
+        .await
+}
 
-    match res {
+async fn api_telemetry(State(st): State<AppState>) -> Response {
+    match fetch_telemetry(&st).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
     }
 }
 
 // ---------- Airspace (ADSB.lol) ----------
-async fn api_airspace(State(st): State<AppState>) -> Response {
-    let res = st
-        .cached("airspace", Duration::from_secs(10), || async {
+async fn fetch_airspace(st: &AppState) -> Result<Value, String> {
+    st.cached("airspace", Duration::from_secs(10), || async {
             let local_url = format!("https://api.adsb.lol/v2/lat/{GR_LAT}/lon/{GR_LON}/dist/40");
             let (local_res, mil_res) = tokio::join!(
                 st.fetch_json(&local_url),
@@ -895,18 +901,19 @@ async fn api_airspace(State(st): State<AppState>) -> Response {
                 "nearbyMil": nearby_mil,
             }))
         })
-        .await;
+        .await
+}
 
-    match res {
+async fn api_airspace(State(st): State<AppState>) -> Response {
+    match fetch_airspace(&st).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
     }
 }
 
 // ---------- Seismic (USGS) ----------
-async fn api_seismic(State(st): State<AppState>) -> Response {
-    let res = st
-        .cached("seismic", Duration::from_secs(120), || async {
+async fn fetch_seismic(st: &AppState) -> Result<Value, String> {
+    st.cached("seismic", Duration::from_secs(120), || async {
             let start = OffsetDateTime::now_utc() - time::Duration::days(30);
             let start_date = format!("{:04}-{:02}-{:02}", start.year(), start.month() as u8, start.day());
             let reg_url = format!(
@@ -983,11 +990,113 @@ async fn api_seismic(State(st): State<AppState>) -> Response {
                 "events": events,
             }))
         })
-        .await;
+        .await
+}
 
-    match res {
+async fn api_seismic(State(st): State<AppState>) -> Response {
+    match fetch_seismic(&st).await {
         Ok(v) => Json(v).into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+// ---------- 30-Day Diary & Feedback ----------
+async fn api_record_event(
+    State(st): State<AppState>,
+    Json(ev): Json<HabitEventIn>,
+) -> Response {
+    match st.diary.record_event(&ev) {
+        Ok(()) => StatusCode::NO_CONTENT.into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn api_record_feedback(
+    State(st): State<AppState>,
+    Json(fb): Json<FeedbackIn>,
+) -> Response {
+    match st.diary.record_feedback(&fb) {
+        Ok(id) => (
+            StatusCode::CREATED,
+            Json(json!({ "id": id, "status": "saved" })),
+        )
+            .into_response(),
+        Err(e) => (StatusCode::BAD_REQUEST, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+async fn api_diary(State(st): State<AppState>) -> Response {
+    match st.diary.summary() {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => {
+            error!("diary summary error: {e}");
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(json!({ "error": e }))).into_response()
+        }
+    }
+}
+
+async fn run_telemetry_diary_loop(st: AppState) {
+    tokio::time::sleep(Duration::from_secs(8)).await;
+    let mut ticker = tokio::time::interval(Duration::from_secs(900));
+    ticker.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    loop {
+        ticker.tick().await;
+        let (tel_res, air_res, seis_res) = tokio::join!(
+            fetch_telemetry(&st),
+            fetch_airspace(&st),
+            fetch_seismic(&st),
+        );
+
+        let tel = tel_res.ok();
+        let air = air_res.ok();
+        let seis = seis_res.ok();
+
+        let snap = TelemetrySnapshot {
+            ts: OffsetDateTime::now_utc().unix_timestamp(),
+            temp_f: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/weather/tempF").and_then(Value::as_f64)),
+            frost_score: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/frostQuake/score").and_then(Value::as_i64)),
+            frost_level: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/frostQuake/level").and_then(Value::as_str))
+                .unwrap_or("")
+                .to_string(),
+            aqi: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/airQuality/usAqi").and_then(Value::as_i64)),
+            pm25: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/airQuality/pm25").and_then(Value::as_f64)),
+            river_ft: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/river/gageFt").and_then(Value::as_f64)),
+            kp: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/spaceWeather/kp").and_then(Value::as_f64)),
+            ac_count: air
+                .as_ref()
+                .and_then(|v| v.get("count").and_then(Value::as_i64)),
+            low_flyers: air
+                .as_ref()
+                .and_then(|v| v.get("lowFlyers").and_then(Value::as_i64)),
+            local_quakes: seis
+                .as_ref()
+                .and_then(|v| v.get("local24hCount").and_then(Value::as_i64)),
+        };
+
+        if let Err(e) = st.diary.record_telemetry_snapshot(&snap) {
+            warn!("failed to record telemetry snapshot: {e}");
+        }
+        match st.diary.prune_older_than_30d() {
+            Ok((ev, tel_del)) if ev > 0 || tel_del > 0 => {
+                info!("pruned expired 30d diary rows: events={ev}, telemetry={tel_del}");
+            }
+            Err(e) => warn!("failed to prune 30d diary: {e}"),
+            _ => {}
+        }
     }
 }
 
@@ -1166,6 +1275,37 @@ fn run_self_test(static_dir: &std::path::Path) -> i32 {
         eprintln!("self-test failed: missing {}", static_dir.join("index.html").display());
         return 1;
     }
+    let diary = match DiaryStore::open_in_memory() {
+        Ok(d) => d,
+        Err(e) => {
+            eprintln!("self-test failed: diary init: {e}");
+            return 1;
+        }
+    };
+    if let Err(e) = diary.record_event(&HabitEventIn {
+        kind: "boom_check".into(),
+        target: "self_test".into(),
+        detail: "".into(),
+    }) {
+        eprintln!("self-test failed: record_event: {e}");
+        return 1;
+    }
+    if let Err(e) = diary.record_feedback(&FeedbackIn {
+        category: "General".into(),
+        message: "Self-test feedback entry".into(),
+        neighborhood: "Downtown".into(),
+        context: "self_test".into(),
+    }) {
+        eprintln!("self-test failed: record_feedback: {e}");
+        return 1;
+    }
+    match diary.summary() {
+        Ok(s) if s["habits"]["totalEvents"] == 1 && s["feedback"]["total"] == 1 => {}
+        other => {
+            eprintln!("self-test failed: unexpected diary summary {other:?}");
+            return 1;
+        }
+    }
     println!("gr-observatory self-test passed");
     0
 }
@@ -1178,6 +1318,7 @@ async fn main() {
         .unwrap_or(4190);
 
     let static_dir = PathBuf::from(env::var("STATIC_DIR").unwrap_or_else(|_| "public".into()));
+    let data_dir = PathBuf::from(env::var("DATA_DIR").unwrap_or_else(|_| "data".into()));
 
     if env::args().any(|a| a == "--self-test") {
         std::process::exit(run_self_test(&static_dir));
@@ -1196,7 +1337,10 @@ async fn main() {
 
     let host = env::var("HOST").unwrap_or_else(|_| "0.0.0.0".into());
 
-    let state = AppState::new();
+    let diary = DiaryStore::open_dir(&data_dir).expect("failed to initialize 30-day diary SQLite DB");
+    let state = AppState::new(diary);
+    tokio::spawn(run_telemetry_diary_loop(state.clone()));
+
     let static_service = ServeDir::new(&static_dir)
         .not_found_service(ServeFile::new(static_dir.join("index.html")));
 
@@ -1209,6 +1353,9 @@ async fn main() {
         .route("/api/seismic", get(api_seismic))
         .route("/api/radar", get(api_radar))
         .route("/api/news", get(api_news))
+        .route("/api/event", post(api_record_event))
+        .route("/api/feedback", post(api_record_feedback))
+        .route("/api/diary", get(api_diary))
         .fallback_service(static_service)
         .with_state(state)
         .layer(CompressionLayer::new())
@@ -1227,10 +1374,11 @@ async fn main() {
 
     let addr: SocketAddr = format!("{host}:{port}").parse().expect("invalid HOST/PORT");
     info!(
-        "Grand Rapids Observatory (Rust v{}) listening on http://{} (static={})",
+        "Grand Rapids Observatory (Rust v{}) listening on http://{} (static={}, data={})",
         env!("CARGO_PKG_VERSION"),
         addr,
-        static_dir.display()
+        static_dir.display(),
+        data_dir.display()
     );
 
     let listener = tokio::net::TcpListener::bind(addr)
@@ -1291,7 +1439,7 @@ mod tests {
 
     #[test]
     fn rss_parses_incident_keywords() {
-        let st = AppState::new();
+        let st = AppState::new(DiaryStore::open_in_memory().unwrap());
         let xml = r#"<rss><channel><item><title>Three loud booms shake Grand Rapids homes</title><link>https://example.com/1</link><pubDate>Thu, 31 Dec 2026 13:00:00 GMT</pubDate><description>Residents report frost quake.</description></item></channel></rss>"#;
         let items = parse_rss(&st, xml, "TEST");
         assert_eq!(items.len(), 1);

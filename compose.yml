@@ -12,7 +12,10 @@ services:
       HOST: "0.0.0.0"
       PORT: "4190"
       STATIC_DIR: "/app/public"
+      DATA_DIR: "/data"
       RUST_LOG: "gr_observatory=info"
+    volumes:
+      - gr-observatory-data:/data
     read_only: true
     security_opt:
       - no-new-privileges:true
@@ -22,7 +25,10 @@ services:
       resources:
         limits:
           cpus: "0.5"
-          memory: 128M
+          memory: 160M
         reservations:
           cpus: "0.1"
           memory: 32M
+
+volumes:
+  gr-observatory-data:

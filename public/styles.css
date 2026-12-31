@@ -684,6 +684,267 @@ html, body {
   gap: 12px;
 }
 
+/* ---------- 30-Day Diary & Feedback Modals ---------- */
+.diary-sheet {
+  width: min(1060px, 95vw);
+  max-height: 88vh;
+}
+.fb-sheet {
+  width: min(540px, 94vw);
+}
+.seg-tabs {
+  display: inline-flex;
+  align-self: flex-start;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 3px;
+  gap: 4px;
+}
+.seg-tab {
+  appearance: none;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: 0.78rem;
+  font-weight: 500;
+  padding: 6px 14px;
+  border-radius: 999px;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  transition: all 0.16s ease;
+}
+.seg-tab:hover { color: var(--text); }
+.seg-tab.active {
+  background: rgba(255, 255, 255, 0.12);
+  border-color: var(--border-bright);
+  color: var(--text);
+}
+
+.diary-body {
+  overflow-y: auto;
+  padding-right: 4px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.diary-pane {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.diary-cols {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}
+.diary-panel {
+  background: rgba(255, 255, 255, 0.03);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bar-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+.bar-meta {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  font-size: 0.76rem;
+  gap: 8px;
+}
+.bar-meta .lbl {
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.bar-meta .cnt { color: var(--text-dim); flex: none; }
+.bar-track {
+  height: 6px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.07);
+  overflow: hidden;
+}
+.bar-fill {
+  height: 100%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--blue), var(--cyan));
+}
+
+.hour-chart {
+  display: grid;
+  grid-template-columns: repeat(24, minmax(0, 1fr));
+  align-items: end;
+  gap: 4px;
+  height: 74px;
+  padding-top: 6px;
+}
+.hour-bar {
+  border-radius: 4px 4px 2px 2px;
+  background: linear-gradient(180deg, var(--cyan), rgba(10, 132, 255, 0.45));
+  min-height: 3px;
+  transition: height 0.3s ease;
+}
+.hour-bar.empty { background: rgba(255, 255, 255, 0.08); }
+.hour-axis {
+  display: flex;
+  justify-content: space-between;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  margin-top: -4px;
+}
+
+.diary-table-wrap {
+  overflow-x: auto;
+  max-height: 330px;
+  overflow-y: auto;
+}
+.diary-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 0.76rem;
+}
+.diary-table th {
+  text-align: left;
+  font-size: 0.67rem;
+  font-weight: 600;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  padding: 7px 10px;
+  border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: 0;
+  background: rgba(18, 20, 27, 0.96);
+}
+.diary-table td {
+  padding: 8px 10px;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.04);
+  color: var(--text);
+  white-space: nowrap;
+}
+.diary-table tr:hover td { background: rgba(255, 255, 255, 0.03); }
+
+.fb-inbox-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.fb-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  max-height: 410px;
+  overflow-y: auto;
+}
+.fb-card {
+  background: rgba(255, 255, 255, 0.035);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+.fb-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.fb-card-tags { display: flex; align-items: center; gap: 7px; flex-wrap: wrap; }
+.fb-cat-tag {
+  font-size: 0.68rem;
+  font-weight: 600;
+  padding: 2px 9px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(255, 255, 255, 0.06);
+  color: var(--text-dim);
+}
+.fb-cat-tag.boom { background: rgba(255, 159, 10, 0.18); border-color: rgba(255, 159, 10, 0.45); color: #ffd080; }
+.fb-cat-tag.bug { background: rgba(255, 69, 58, 0.18); border-color: rgba(255, 69, 58, 0.45); color: #ff9c96; }
+.fb-cat-tag.camera { background: rgba(90, 200, 250, 0.16); border-color: rgba(90, 200, 250, 0.45); color: #9de2ff; }
+.fb-cat-tag.feature { background: rgba(10, 132, 255, 0.18); border-color: rgba(10, 132, 255, 0.45); color: #9ad0ff; }
+.fb-card-msg { font-size: 0.84rem; color: var(--text); white-space: pre-wrap; line-height: 1.45; }
+.fb-card-ctx { font-size: 0.68rem; color: var(--text-muted); }
+
+.fb-form {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.fb-field {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}
+.fb-cats {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+.fb-form input,
+.fb-form textarea {
+  width: 100%;
+  background: rgba(255, 255, 255, 0.045);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  color: var(--text);
+  font: inherit;
+  font-size: 0.84rem;
+  padding: 10px 12px;
+  outline: none;
+  resize: vertical;
+  transition: border-color 0.16s ease, background 0.16s ease;
+}
+.fb-form input:focus,
+.fb-form textarea:focus {
+  border-color: rgba(10, 132, 255, 0.65);
+  background: rgba(255, 255, 255, 0.075);
+}
+.fb-footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+
+.toast {
+  position: fixed;
+  bottom: 22px;
+  left: 50%;
+  transform: translateX(-50%);
+  z-index: 1200;
+  padding: 10px 18px;
+  border-radius: 999px;
+  font-size: 0.82rem;
+  font-weight: 500;
+  color: var(--text);
+  border-color: rgba(48, 209, 88, 0.45);
+  background: rgba(18, 26, 22, 0.92);
+}
+
 /* ---------- Scrollbars ---------- */
 ::-webkit-scrollbar { width: 6px; height: 6px; }
 ::-webkit-scrollbar-track { background: transparent; }
@@ -699,6 +960,7 @@ html, body {
   .boom-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .news-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
   .skyline-mosaic { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .diary-cols { grid-template-columns: 1fr; }
 }
 @media (max-width: 680px) {
   .telemetry-grid, .news-grid, .boom-grid, .skyline-mosaic, .cam-grid { grid-template-columns: 1fr; }
