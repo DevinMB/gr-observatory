@@ -3,6 +3,7 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <meta name="color-scheme" content="dark" />
   <title>Grand Rapids Observatory — Mission Control</title>
   <link rel="preconnect" href="https://fonts.googleapis.com" />
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
@@ -13,13 +14,16 @@
 <body>
   <div class="ambient-bg" aria-hidden="true"></div>
 
-  <!-- Top Mission Control Bar -->
+  <!-- Top Mission Control Bar (Clean typographic brand, no green dot) -->
   <header class="topbar glass">
     <div class="brand">
-      <span class="beacon" id="liveBeacon" title="Live telemetry active"></span>
       <div>
         <h1>Grand Rapids <span class="muted-title">Observatory</span></h1>
-        <p class="coords">42.9634° N, 85.6681° W · Kent County, MI · <span id="liveClock" class="tabular">--:--:-- EST</span></p>
+        <p class="coords">
+          42.9634° N, 85.6681° W · Kent County, MI ·
+          <span id="liveClock" class="tabular">--:--:-- EST</span> ·
+          <span id="lastSyncText" class="tabular">Syncing…</span>
+        </p>
       </div>
     </div>
 
@@ -42,7 +46,7 @@
     </div>
   </header>
 
-  <!-- Instant Boom / Anomaly Verdict Banner (toggled or auto-shown on Boom Check) -->
+  <!-- Instant Boom / Anomaly Verdict Banner -->
   <section class="boom-banner glass hidden" id="boomBanner" aria-live="polite">
     <div class="boom-head">
       <div>
@@ -65,18 +69,45 @@
   <section class="alert-strip glass hidden" id="alertStrip"></section>
 
   <main class="dashboard">
-    <!-- Top Row: Live Interactive Map + Live Skyline/Highway Camera Grid -->
+    <!-- Virtualized Grand Rapids Skyline Panorama -->
+    <section class="skyline-hero card glass">
+      <canvas id="skylineCanvas" aria-label="Virtualized Grand Rapids Skyline"></canvas>
+      <div class="skyline-hud-top">
+        <div class="skyline-hud-left">
+          <span class="eyebrow">VIRTUALIZED GRAND RAPIDS SKYLINE · LIVE ATMOSPHERIC MODEL</span>
+          <div class="skyline-meta-row">
+            <strong id="skyPhaseLabel">Calculating solar model…</strong>
+            <span class="sep">·</span>
+            <span id="skyMetarSummary" class="tabular">KGRR —</span>
+            <span class="sep">·</span>
+            <span id="skySunSummary" class="tabular">Sunrise — · Sunset —</span>
+          </div>
+        </div>
+        <div class="skyline-hud-right">
+          <span class="status-pill" id="skyFltCat">—</span>
+          <span class="ts-pill tabular" id="skyUpdatedAt">Updated —</span>
+        </div>
+      </div>
+      <div class="skyline-hud-bottom">
+        <span>River House · Plaza Towers · Amway Grand · JW Marriott · McKay Tower · Blue Bridge</span>
+        <span class="muted">Click cyan horizon pins to open downtown MDOT cameras</span>
+      </div>
+    </section>
+
+    <!-- Row 2: Live Interactive Map + MDOT Camera Grid -->
     <section class="hero-grid">
       <!-- Live Interactive Map -->
       <article class="card glass map-card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">LIVE SPATIAL FEED</span>
-            <h2>Kent County Radar, Airspace &amp; Cameras</h2>
+            <span class="eyebrow">LIVE SPATIAL FEED · <span id="mapSyncTs" class="tabular">SYNCING…</span></span>
+            <h2>Kent County Radar, Airspace, Grid &amp; Transit</h2>
           </div>
           <div class="layer-toggles">
             <button class="chip active" data-layer="cameras">Cameras <span id="mapCamCount" class="badge-num">—</span></button>
             <button class="chip active" data-layer="aircraft">Airspace <span id="mapAcCount" class="badge-num">—</span></button>
+            <button class="chip active" data-layer="outages">Outages <span id="mapOutageCount" class="badge-num">0</span></button>
+            <button class="chip" data-layer="buses">Buses <span id="mapBusCount" class="badge-num">—</span></button>
             <button class="chip active" data-layer="radar">Radar</button>
             <button class="chip active" data-layer="seismic">Seismic</button>
             <button class="chip" id="btnRadarPlay" title="Animate Doppler radar">▶ Loop</button>
@@ -85,20 +116,21 @@
         <div class="map-wrap">
           <div id="map"></div>
           <div class="map-legend glass-mini">
-            <span><i class="lg-dot cam"></i> MDOT Cam</span>
-            <span><i class="lg-dot ac"></i> Aircraft</span>
-            <span><i class="lg-dot low"></i> Low &lt;4.5k ft</span>
-            <span><i class="lg-dot mil"></i> Military / Heli</span>
-            <span id="radarTime" class="tabular muted">Radar: Live</span>
+            <span><i class="lg-dot cam"></i> Cam</span>
+            <span><i class="lg-dot ac"></i> Air</span>
+            <span><i class="lg-dot low"></i> Low</span>
+            <span><i class="lg-dot mil"></i> Mil/Outage</span>
+            <span><i class="lg-dot bus"></i> Rapid Bus</span>
+            <span id="radarTime" class="tabular muted">Radar: —</span>
           </div>
         </div>
       </article>
 
-      <!-- Live Camera Wall -->
+      <!-- MDOT Camera Wall -->
       <article class="card glass cam-card">
         <div class="card-head">
           <div>
-            <span class="eyebrow">MDOT MI DRIVE · AUTO-REFRESH 15S</span>
+            <span class="eyebrow">MDOT MI DRIVE SNAPSHOTS · <span id="camSyncTs" class="tabular">POLLING 15S</span></span>
             <h2>Skyline &amp; Corridor Cameras</h2>
           </div>
           <div class="cam-controls">
@@ -122,7 +154,7 @@
       </article>
     </section>
 
-    <!-- Middle Row: 4 Core Observatory Telemetry Cards -->
+    <!-- Row 3: 6-Card (3x2) Telemetry Bento Grid -->
     <section class="telemetry-grid">
       <!-- 1. Seismic & Frost Quake (Cryoseism) -->
       <article class="card glass">
@@ -140,6 +172,10 @@
             <strong id="frostScore" class="tabular">-- / 100</strong>
           </div>
           <div class="meter-track"><div class="meter-fill" id="frostBar"></div></div>
+          <div class="spark-row">
+            <span class="k">Diary Trend</span>
+            <svg class="sparkline" id="sparkFrost" viewBox="0 0 120 24" preserveAspectRatio="none"></svg>
+          </div>
           <p class="subcopy" id="frostSummary">Loading soil freeze &amp; moisture telemetry…</p>
         </div>
 
@@ -166,9 +202,75 @@
         <div class="feed-list compact" id="quakeList">
           <p class="muted-empty">Scanning USGS seismic network…</p>
         </div>
+        <div class="card-foot tabular" id="tsSeismic">Updated —</div>
       </article>
 
-      <!-- 2. Airspace & Low-Flyer Radar -->
+      <!-- 2. Weather, KGRR Aviation METAR & Smoke / AQI -->
+      <article class="card glass">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">NWS KGRR · AVIATION METAR · AQI</span>
+            <h2>Weather, Ceiling &amp; Smoke</h2>
+          </div>
+          <span class="status-pill" id="smokeBadge">—</span>
+        </div>
+
+        <div class="weather-hero">
+          <div class="temp-big tabular" id="wxTemp">--°</div>
+          <div class="wx-meta">
+            <strong id="wxDesc">Loading KGRR…</strong>
+            <span id="wxFeels">Feels like --° · Wind -- mph</span>
+          </div>
+          <div class="wx-spark-box">
+            <span class="k">24h Temp</span>
+            <svg class="sparkline" id="sparkTemp" viewBox="0 0 100 28" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+
+        <div class="stat-grid-3">
+          <div class="mini-stat">
+            <span class="k">Altimeter / 3h</span>
+            <strong id="wxAltim" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Ceiling / Vis</span>
+            <strong id="wxCeiling" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Humidity</span>
+            <strong id="wxHum" class="tabular">—</strong>
+          </div>
+        </div>
+
+        <div class="metar-strip tabular" id="metarRaw" title="Raw KGRR Aviation METAR">METAR KGRR —</div>
+
+        <div class="divider"></div>
+        <div class="section-subhead">
+          <span>Smoke &amp; Particulate Sensors</span>
+          <span id="aqiVal" class="tabular muted">US AQI —</span>
+        </div>
+        <div class="stat-grid-4">
+          <div class="mini-stat">
+            <span class="k">PM2.5</span>
+            <strong id="aqPm25" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">PM10</span>
+            <strong id="aqPm10" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">CO µg/m³</span>
+            <strong id="aqCo" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Ozone</span>
+            <strong id="aqO3" class="tabular">—</strong>
+          </div>
+        </div>
+        <div class="card-foot tabular" id="tsWeather">Updated —</div>
+      </article>
+
+      <!-- 3. Airspace & Low-Flyer Radar -->
       <article class="card glass">
         <div class="card-head">
           <div>
@@ -205,92 +307,132 @@
         <div class="feed-list" id="aircraftList">
           <p class="muted-empty">Receiving ADS-B transponders…</p>
         </div>
+        <div class="card-foot tabular" id="tsAirspace">Updated —</div>
       </article>
 
-      <!-- 3. Atmosphere, Weather & Smoke / AQI -->
+      <!-- 4. Lake Michigan Lake-Effect & Sun / Moon Astronomy -->
       <article class="card glass">
         <div class="card-head">
           <div>
-            <span class="eyebrow">NWS KGRR &amp; AIR QUALITY</span>
-            <h2>Weather &amp; Smoke Check</h2>
+            <span class="eyebrow">NOAA NDBC HLNM4 · MKGM4 · SOLAR/LUNAR</span>
+            <h2>Lake Michigan &amp; Celestial</h2>
           </div>
-          <span class="status-pill" id="smokeBadge">—</span>
-        </div>
-
-        <div class="weather-hero">
-          <div class="temp-big tabular" id="wxTemp">--°</div>
-          <div class="wx-meta">
-            <strong id="wxDesc">Loading KGRR…</strong>
-            <span id="wxFeels">Feels like --° · Wind -- mph</span>
-          </div>
+          <span class="status-pill" id="lakeBadge">—</span>
         </div>
 
         <div class="stat-grid-3">
           <div class="mini-stat">
-            <span class="k">Barometer</span>
-            <strong id="wxPressure" class="tabular">—</strong>
+            <span class="k">Lake Water (HLN)</span>
+            <strong id="lakeWater" class="tabular">—</strong>
           </div>
           <div class="mini-stat">
-            <span class="k">Visibility</span>
-            <strong id="wxVis" class="tabular">—</strong>
+            <span class="k">Lake-GR ΔT</span>
+            <strong id="lakeDelta" class="tabular">—</strong>
           </div>
           <div class="mini-stat">
-            <span class="k">Humidity</span>
-            <strong id="wxHum" class="tabular">—</strong>
+            <span class="k">Shore Wind (MKG)</span>
+            <strong id="lakeWind" class="tabular">—</strong>
           </div>
         </div>
+        <p class="subcopy" id="lakeSummary">Loading Lake Michigan buoy &amp; lakeshore wind telemetry…</p>
 
         <div class="divider"></div>
         <div class="section-subhead">
-          <span>Smoke &amp; Particulate Sensors</span>
-          <span id="aqiVal" class="tabular muted">US AQI —</span>
+          <span>Sun, Moon &amp; Daylight (Grand Rapids)</span>
+          <span id="astroPhase" class="muted">—</span>
         </div>
-        <div class="stat-grid-4">
+        <div class="stat-grid-3">
           <div class="mini-stat">
-            <span class="k">PM2.5</span>
-            <strong id="aqPm25" class="tabular">—</strong>
+            <span class="k">Sunrise / Sunset</span>
+            <strong id="astroSunrise" class="tabular">—</strong>
+            <span class="sub tabular" id="astroSunset">Sunset —</span>
           </div>
           <div class="mini-stat">
-            <span class="k">PM10</span>
-            <strong id="aqPm10" class="tabular">—</strong>
+            <span class="k">Daylight</span>
+            <strong id="astroDaylight" class="tabular">—</strong>
+            <span class="sub tabular" id="astroElev">Solar —</span>
           </div>
           <div class="mini-stat">
-            <span class="k">CO µg/m³</span>
-            <strong id="aqCo" class="tabular">—</strong>
-          </div>
-          <div class="mini-stat">
-            <span class="k">Ozone</span>
-            <strong id="aqO3" class="tabular">—</strong>
+            <span class="k">Moon Phase</span>
+            <strong id="astroMoon">—</strong>
+            <span class="sub tabular" id="astroMoonSub">—</span>
           </div>
         </div>
+        <div class="card-foot tabular" id="tsLake">Updated —</div>
       </article>
 
-      <!-- 4. River, Space Weather & Emergency Command Links -->
+      <!-- 5. Consumers Energy Grid, Grand River & Space Weather -->
       <article class="card glass">
         <div class="card-head">
           <div>
-            <span class="eyebrow">HYDROLOGY · AURORA · DISPATCH</span>
-            <h2>City Systems &amp; Scanners</h2>
+            <span class="eyebrow">CONSUMERS ENERGY · USGS 04119000 · SWPC</span>
+            <h2>Power Grid, River &amp; Aurora</h2>
           </div>
+          <span class="status-pill" id="gridBadge">—</span>
         </div>
 
+        <div class="stat-grid-3">
+          <div class="mini-stat">
+            <span class="k">Kent Outages</span>
+            <strong id="gridCustOut" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Active Jobs</span>
+            <strong id="gridJobs" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Grid Uptime</span>
+            <strong id="gridUptime" class="tabular">—</strong>
+          </div>
+        </div>
+        <div class="feed-list compact" id="outageList">
+          <p class="muted-empty">Querying Consumers Energy Kent County grid…</p>
+        </div>
+
+        <div class="divider"></div>
         <div class="stat-grid-2">
           <div class="mini-stat tall">
-            <span class="k">Grand River (USGS 04119000)</span>
+            <span class="k">Grand River Stage</span>
             <strong id="riverStage" class="tabular">—</strong>
             <span class="sub" id="riverFlow">Flow: — · Flood: 18 ft</span>
+            <svg class="sparkline small" id="sparkRiver" viewBox="0 0 100 18" preserveAspectRatio="none"></svg>
           </div>
           <div class="mini-stat tall">
-            <span class="k">Aurora / Geomagnetic Kp</span>
+            <span class="k">Aurora / Geomagnetic</span>
             <strong id="kpVal" class="tabular">—</strong>
             <span class="sub" id="kpDesc">NOAA SWPC</span>
+            <svg class="sparkline small" id="sparkPressure" viewBox="0 0 100 18" preserveAspectRatio="none"></svg>
+          </div>
+        </div>
+        <div class="card-foot tabular" id="tsGrid">Updated —</div>
+      </article>
+
+      <!-- 6. The Rapid Bus Fleet & Dispatch Command Portals -->
+      <article class="card glass">
+        <div class="card-head">
+          <div>
+            <span class="eyebrow">THE RAPID LIVE FLEET · PUBLIC DISPATCH</span>
+            <h2>Transit Pulse &amp; Scanners</h2>
+          </div>
+          <button class="chip" id="btnToggleBusLayer" title="Toggle live Rapid buses on map">Map Buses</button>
+        </div>
+
+        <div class="stat-grid-3">
+          <div class="mini-stat">
+            <span class="k">Active Buses</span>
+            <strong id="rapidBuses" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">Routes Active</span>
+            <strong id="rapidRoutes" class="tabular">—</strong>
+          </div>
+          <div class="mini-stat">
+            <span class="k">On-Time Fleet</span>
+            <strong id="rapidOnTime" class="tabular">—</strong>
           </div>
         </div>
 
         <div class="divider"></div>
-        <div class="section-subhead">
-          <span>Direct Dispatch &amp; Utility Portals</span>
-        </div>
         <div class="quick-links">
           <a class="qlink" href="https://www.broadcastify.com/listen/ctid/1267" target="_blank" rel="noopener">
             <span class="qicon">📻</span>
@@ -299,7 +441,7 @@
           </a>
           <a class="qlink" href="https://www.consumersenergy.com/outagemap" target="_blank" rel="noopener">
             <span class="qicon">⚡</span>
-            <div><strong>Consumers Energy Outages</strong><span>Check blown transformers &amp; grid</span></div>
+            <div><strong>Consumers Energy Outages</strong><span>Full utility outage map &amp; ETRs</span></div>
             <span class="arr">↗</span>
           </a>
           <a class="qlink" href="https://www.reddit.com/r/grandrapids/new/" target="_blank" rel="noopener">
@@ -312,12 +454,8 @@
             <div><strong>WOOD TV8 &amp; WZZM SkyCams</strong><span>Tower &amp; lakeshore skyline views</span></div>
             <span class="arr">↗</span>
           </a>
-          <a class="qlink" href="https://gis.kentcountymi.gov/public/publicviewerjs/" target="_blank" rel="noopener">
-            <span class="qicon">🗺️</span>
-            <div><strong>Kent County GIS Incidents</strong><span>Public safety &amp; parcel viewer</span></div>
-            <span class="arr">↗</span>
-          </a>
         </div>
+        <div class="card-foot tabular" id="tsRapid">Updated —</div>
       </article>
     </section>
 
@@ -326,7 +464,7 @@
       <article class="card glass">
         <div class="card-head">
           <div>
-            <span class="eyebrow">WOOD TV8 · FOX 17 · MLIVE GRAND RAPIDS</span>
+            <span class="eyebrow">WOOD TV8 · FOX 17 · MLIVE GRAND RAPIDS · <span id="tsNews" class="tabular">SYNCING…</span></span>
             <h2>Local News &amp; Incident Wire</h2>
           </div>
           <div class="filter-bar inline">
@@ -342,12 +480,12 @@
   </main>
 
   <!-- Fullscreen Camera Lightbox -->
-  <div class="modal hidden" id="camModal" role="dialog" aria-modal="true" aria-label="Live Camera View">
+  <div class="modal hidden" id="camModal" role="dialog" aria-modal="true" aria-label="Camera View">
     <div class="modal-backdrop" id="camModalBackdrop"></div>
     <div class="modal-sheet glass">
       <div class="modal-head">
         <div>
-          <span class="eyebrow" id="modalCamMeta">LIVE MDOT FEED · REFRESHING EVERY 5S</span>
+          <span class="eyebrow" id="modalCamMeta">MDOT SNAPSHOT · POLLING EVERY 5S</span>
           <h3 id="modalCamTitle">Camera</h3>
         </div>
         <div class="modal-actions">
@@ -357,8 +495,8 @@
         </div>
       </div>
       <div class="modal-media">
-        <img id="modalCamImg" alt="Live Grand Rapids camera feed" />
-        <span class="live-stamp" id="modalStamp">LIVE</span>
+        <img id="modalCamImg" alt="Grand Rapids MDOT camera snapshot" />
+        <span class="live-stamp tabular" id="modalStamp">FRAME —</span>
       </div>
     </div>
   </div>
@@ -369,7 +507,7 @@
     <div class="modal-sheet wide glass">
       <div class="modal-head">
         <div>
-          <span class="eyebrow">6-QUADRANT HORIZON &amp; SMOKE SCAN · AUTO-REFRESH 8S</span>
+          <span class="eyebrow">6-QUADRANT HORIZON &amp; SMOKE SCAN · POLLING EVERY 8S</span>
           <h3>Grand Rapids Downtown &amp; Skyline Mosaic</h3>
         </div>
         <div class="modal-actions">
@@ -439,6 +577,7 @@
                   <tr>
                     <th>Time (EST)</th>
                     <th>Temp</th>
+                    <th>Barometer</th>
                     <th>Frost Risk</th>
                     <th>AQI / PM2.5</th>
                     <th>Grand River</th>
@@ -499,7 +638,7 @@
             <label class="eyebrow" for="fbMessage">Details</label>
             <span class="muted tabular" id="fbCharCount">0 / 1500</span>
           </div>
-          <textarea id="fbMessage" rows="4" maxlength="1500" required placeholder="What should we add, fix, or investigate? If reporting a boom, include time & direction…"></textarea>
+          <textarea id="fbMessage" rows="4" maxlength="1500" required placeholder="What should we add, fix, or investigate? If reporting a boom, include time &amp; direction…"></textarea>
         </div>
 
         <div class="fb-footer">

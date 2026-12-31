@@ -1,10 +1,12 @@
 :root {
-  --bg: #050608;
-  --surface: rgba(22, 24, 30, 0.72);
-  --surface-strong: rgba(28, 30, 38, 0.88);
-  --surface-hover: rgba(38, 41, 52, 0.85);
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: rgba(14, 15, 20, 0.78);
+  --surface-strong: rgba(20, 22, 29, 0.9);
+  --surface-hover: rgba(30, 33, 44, 0.88);
   --border: rgba(255, 255, 255, 0.085);
   --border-bright: rgba(255, 255, 255, 0.16);
+  --specular-top: rgba(255, 255, 255, 0.14);
   --text: #f5f5f7;
   --text-dim: #a1a1aa;
   --text-muted: #71717a;
@@ -17,7 +19,30 @@
   --radius-xl: 22px;
   --radius-lg: 16px;
   --radius-md: 12px;
-  --shadow: 0 20px 50px rgba(0, 0, 0, 0.45);
+  --shadow: 0 24px 60px rgba(0, 0, 0, 0.65);
+}
+
+/* Wide-gamut Display-P3 HDR Dark Mode calibration */
+@media (color-gamut: p3) {
+  :root {
+    --bg: color(display-p3 0 0 0);
+    --surface: color(display-p3 0.052 0.056 0.075 / 0.8);
+    --surface-strong: color(display-p3 0.075 0.082 0.108 / 0.92);
+    --text: color(display-p3 0.97 0.97 0.985);
+    --blue: color(display-p3 0.06 0.52 1);
+    --cyan: color(display-p3 0.34 0.8 1);
+    --green: color(display-p3 0.22 0.86 0.39);
+    --amber: color(display-p3 1 0.64 0.04);
+    --red: color(display-p3 1 0.25 0.21);
+    --purple: color(display-p3 0.78 0.34 0.98);
+  }
+}
+
+@media (dynamic-range: high) {
+  :root {
+    --specular-top: color(display-p3 1 1 1 / 0.2);
+    --border: color(display-p3 1 1 1 / 0.095);
+  }
 }
 
 * { box-sizing: border-box; margin: 0; padding: 0; }
@@ -41,17 +66,17 @@ html, body {
   pointer-events: none;
   z-index: 0;
   background:
-    radial-gradient(900px 500px at 14% -5%, rgba(10, 132, 255, 0.16), transparent 65%),
-    radial-gradient(800px 480px at 86% 0%, rgba(90, 200, 250, 0.12), transparent 60%),
-    radial-gradient(700px 500px at 50% 105%, rgba(191, 90, 242, 0.08), transparent 65%);
+    radial-gradient(960px 460px at 14% -8%, rgba(10, 132, 255, 0.13), transparent 65%),
+    radial-gradient(840px 440px at 86% -4%, rgba(90, 200, 250, 0.09), transparent 60%),
+    radial-gradient(740px 480px at 50% 108%, rgba(191, 90, 242, 0.06), transparent 65%);
 }
 
 .glass {
   background: var(--surface);
-  backdrop-filter: blur(26px) saturate(145%);
-  -webkit-backdrop-filter: blur(26px) saturate(145%);
+  backdrop-filter: blur(30px) saturate(165%);
+  -webkit-backdrop-filter: blur(30px) saturate(165%);
   border: 1px solid var(--border);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.08), var(--shadow);
+  box-shadow: inset 0 0.5px 0 var(--specular-top), var(--shadow);
 }
 
 .glass-mini {
@@ -167,7 +192,7 @@ html, body {
 .boom-head h2 { font-size: 1.12rem; font-weight: 600; margin-top: 3px; letter-spacing: -0.015em; }
 .boom-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px;
   margin: 14px 0;
 }
@@ -206,6 +231,66 @@ html, body {
   gap: 16px;
 }
 
+/* ---------- Virtualized Grand Rapids Skyline Hero ---------- */
+.skyline-hero {
+  position: relative;
+  padding: 0;
+  overflow: hidden;
+  height: 204px;
+  background: #020306;
+}
+#skylineCanvas {
+  width: 100%;
+  height: 100%;
+  display: block;
+}
+.skyline-hud-top {
+  position: absolute;
+  inset: 12px 18px auto 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: 12px;
+  pointer-events: none;
+}
+.skyline-hud-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.skyline-meta-row {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  flex-wrap: wrap;
+  font-size: 0.78rem;
+  color: rgba(245, 245, 247, 0.86);
+  margin-top: 2px;
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.85);
+}
+.skyline-meta-row .sep { color: rgba(255, 255, 255, 0.28); }
+.skyline-hud-bottom {
+  position: absolute;
+  inset: auto 18px 8px 18px;
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 12px;
+  font-size: 0.67rem;
+  color: rgba(235, 240, 250, 0.56);
+  pointer-events: none;
+}
+.ts-pill {
+  font-size: 0.69rem;
+  color: var(--text-dim);
+  background: rgba(6, 8, 12, 0.72);
+  backdrop-filter: blur(12px);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 4px 10px;
+}
+
 .hero-grid {
   display: grid;
   grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -214,7 +299,7 @@ html, body {
 
 .telemetry-grid {
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 16px;
 }
 
@@ -333,6 +418,7 @@ html, body {
 .lg-dot.ac { background: #e2e8f0; }
 .lg-dot.low { background: var(--amber); box-shadow: 0 0 6px var(--amber); }
 .lg-dot.mil { background: var(--red); box-shadow: 0 0 6px var(--red); }
+.lg-dot.bus { background: var(--green); box-shadow: 0 0 6px var(--green); }
 
 .leaflet-container { font-family: inherit; }
 .leaflet-popup-content-wrapper {
@@ -405,27 +491,75 @@ html, body {
   text-overflow: ellipsis;
 }
 .cam-dist { font-size: 0.66rem; color: rgba(255, 255, 255, 0.72); flex: none; }
-.cam-live-dot {
+.cam-ts-badge {
   position: absolute;
   top: 7px;
   left: 7px;
-  background: rgba(10, 12, 16, 0.74);
-  backdrop-filter: blur(8px);
+  background: rgba(6, 8, 12, 0.78);
+  backdrop-filter: blur(10px);
   border: 1px solid rgba(255, 255, 255, 0.14);
   border-radius: 999px;
-  padding: 2px 7px;
+  padding: 2px 8px;
   font-size: 0.62rem;
-  font-weight: 600;
-  letter-spacing: 0.05em;
-  color: #d4f7dc;
+  font-weight: 500;
+  letter-spacing: 0.02em;
+  color: rgba(240, 244, 250, 0.88);
+  font-variant-numeric: tabular-nums;
+}
+.cam-ts-badge.stale {
+  border-color: rgba(255, 159, 10, 0.45);
+  color: #ffd080;
+}
+
+/* ---------- Sparklines, METAR Strip & Card Footers ---------- */
+.spark-row {
   display: flex;
   align-items: center;
-  gap: 4px;
+  justify-content: space-between;
+  gap: 10px;
+  margin: 4px 0 6px;
 }
-.cam-live-dot::before {
-  content: "";
-  width: 5px; height: 5px; border-radius: 50%;
-  background: var(--green);
+.spark-row .k { font-size: 0.65rem; color: var(--text-muted); text-transform: uppercase; letter-spacing: 0.06em; }
+.sparkline {
+  width: 120px;
+  height: 22px;
+  display: block;
+  overflow: visible;
+}
+.sparkline.small {
+  width: 100%;
+  height: 18px;
+  margin-top: 6px;
+}
+.wx-spark-box {
+  margin-left: auto;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+.wx-spark-box .k { font-size: 0.63rem; color: var(--text-muted); }
+.metar-strip {
+  font-family: ui-monospace, "SF Mono", Menlo, Monaco, Consolas, monospace;
+  font-size: 0.67rem;
+  color: var(--text-dim);
+  background: rgba(255, 255, 255, 0.028);
+  border: 1px solid var(--border);
+  border-radius: 9px;
+  padding: 6px 9px;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.card-foot {
+  margin-top: auto;
+  padding-top: 4px;
+  font-size: 0.66rem;
+  color: var(--text-muted);
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
 }
 
 .skeleton-cam {
@@ -668,13 +802,14 @@ html, body {
   position: absolute;
   top: 12px;
   left: 12px;
-  background: rgba(0, 0, 0, 0.75);
-  border: 1px solid rgba(48, 209, 88, 0.45);
-  color: #8af5a5;
-  padding: 4px 10px;
+  background: rgba(6, 8, 12, 0.82);
+  backdrop-filter: blur(10px);
+  border: 1px solid rgba(255, 255, 255, 0.18);
+  color: var(--text);
+  padding: 4px 11px;
   border-radius: 999px;
-  font-size: 0.72rem;
-  font-weight: 600;
+  font-size: 0.7rem;
+  font-weight: 500;
 }
 
 .skyline-mosaic {
@@ -952,8 +1087,9 @@ html, body {
 ::-webkit-scrollbar-thumb:hover { background: rgba(255, 255, 255, 0.25); }
 
 /* ---------- Responsive ---------- */
-@media (max-width: 1320px) {
+@media (max-width: 1180px) {
   .telemetry-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .boom-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 1050px) {
   .hero-grid { grid-template-columns: 1fr; }
@@ -965,4 +1101,6 @@ html, body {
 @media (max-width: 680px) {
   .telemetry-grid, .news-grid, .boom-grid, .skyline-mosaic, .cam-grid { grid-template-columns: 1fr; }
   .topbar { flex-direction: column; align-items: flex-start; }
+  .skyline-hero { height: 175px; }
+  .skyline-hud-bottom { display: none; }
 }

@@ -1,6 +1,6 @@
 [package]
 name = "gr-observatory"
-version = "1.1.0"
+version = "1.2.0"
 edition = "2024"
 description = "Grand Rapids, Michigan Mission Control — live MDOT cameras, ADS-B airspace, USGS seismic, frost-quake risk, Doppler radar, air quality, Grand River gauge, local news, 30-day habits diary, and feedback."
 

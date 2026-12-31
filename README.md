@@ -2,16 +2,16 @@
 
 Dark-mode Apple-style Mission Control dashboard for **Grand Rapids / Kent County, Michigan** — built in **Rust** (`axum` + `reqwest/rustls`, zero OpenSSL runtime dependencies) with a single stripped binary, built-in `--healthcheck`, and hardened non-root Docker image ready for **Argus** on `butts-lab`.
 
-## Live Data Feeds
-- **88 MDOT Mi Drive Cameras** across Kent County (US-131, I-196, I-96, M-6 + 17 downtown/skyline core cameras) with auto-refreshing thumbnails, fullscreen 5s live view, and 6-cam **Skyline Scan**
-- **ADS-B Airspace** (`ADSB.lol`, 40 nm around `KGRR` + military proximity within 150 mi; flags low flyers `<4.5k ft`, helicopters, military, emergency squawks)
-- **Seismic & Frost Quake (Cryoseism) Telemetry** (`USGS` regional events + `Open-Meteo` topsoil temp/moisture & 36h freeze-drop risk model)
-- **Weather, Doppler Radar & Smoke/AQI** (`NWS KGRR` obs + Kent County alerts, `RainViewer` animated radar, `Open-Meteo` US AQI / PM2.5 / PM10 / CO / Ozone)
-- **City Systems & Local News Wire** (`USGS 04119000` Grand River stage/flow, `NOAA SWPC` Aurora Kp index, `WOOD TV8` + `FOX 17` + `MLive GR` RSS with incident keyword tagging)
-- **30-Day Rolling Diary & In-App Feedback** (bundled SQLite in `${DATA_DIR}/observatory.db` with WAL mode):
-  - Lightweight anonymous interaction habits (top cameras, corridor filters, Boom Checks, Skyline Scans, 24h EST peak-activity chart) auto-pruned after 30 days
-  - Periodic 15-minute Grand Rapids telemetry diary (temp, Frost Quake risk, AQI/PM2.5, Grand River stage, Kp, aircraft/low flyers, local USGS quakes) auto-pruned after 30 days
-  - Built-in **Feedback** button (`Feature Idea`, `Camera Request`, `Boom Report`, `Bug`, `General`) persisted permanently and viewable in the **30d Diary** modal
+## Live Data Feeds (v1.2)
+- **Virtualized Grand Rapids Skyline** — interactive atmospheric panorama of downtown GR landmarks (River House, Plaza Towers, Amway Grand, JW Marriott, McKay Tower, Blue Bridge) driven by live solar elevation, cloud cover, precipitation, smoke haze, NOAA Aurora Kp, ADS-B airspace, and Grand River flow
+- **88 MDOT Mi Drive Cameras** across Kent County with real frame-change SHA/hash freshness timestamps (no fake "LIVE" badges), fullscreen 5s lightbox, and 6-cam **Skyline Scan**
+- **Consumers Energy Kent County Outages** (`CEOutageMap` ArcGIS API) — live customer outage totals, active job causes/ETRs, map markers, and **Boom Check** integration
+- **KGRR Aviation METAR + 3h Barometer Trend** (`aviationweather.gov`) — flight category (`VFR/MVFR/IFR`), cloud ceiling, altimeter `inHg`, pressure trend, and raw METAR
+- **Lake Michigan Lake-Effect Snow Engine** (`NOAA NDBC` Holland `HLNM4` & Muskegon `MKGM4`) — live Lake Michigan water temp, Lake-to-GR ΔT, shore wind/gusts, and onshore fetch classification
+- **The Rapid Live Bus Fleet** (`ridetherapid.org`) — live ~75 buses across 25 routes with on-time fleet metrics and toggleable map layer
+- **Sun, Moon & Daylight Telemetry** + **24h/30d Sparklines** + **ADS-B Airspace** (`ADSB.lol`) + **USGS Seismic & Frost Quake Model** + **RainViewer Radar** + **Local News Wire** (`WOOD TV8`, `FOX 17`, `MLive GR`)
+- **30-Day Rolling Diary & In-App Feedback** (bundled SQLite `rusqlite` `0.44` in `${DATA_DIR}/observatory.db` with WAL mode)
+- **True HDR Wide-Gamut Dark Mode** (`Display-P3` + `dynamic-range: high` obsidian glass UI)
 
 ## Local Run
 ```bash

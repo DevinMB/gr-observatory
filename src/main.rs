@@ -1,8 +1,10 @@
 mod diary;
+mod feeds;
 
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, hash_map::DefaultHasher},
     env,
+    hash::{Hash, Hasher},
     net::SocketAddr,
     path::PathBuf,
     sync::Arc,
@@ -12,11 +14,15 @@ use std::{
 use axum::{
     Json, Router,
     extract::{Path, State},
-    http::{HeaderValue, StatusCode, header},
+    http::{HeaderName, HeaderValue, StatusCode, header},
     response::{IntoResponse, Response},
     routing::{get, post},
 };
 use diary::{DiaryStore, FeedbackIn, HabitEventIn, TelemetrySnapshot};
+use feeds::{
+    build_lake_michigan, compute_astronomy, parse_consumers_outages, parse_metar,
+    parse_rapid_transit,
+};
 use regex::Regex;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
@@ -48,10 +54,21 @@ struct CacheEntry {
     value: Value,
 }
 
+#[derive(Clone, Serialize)]
+struct CamFrameMeta {
+    #[serde(skip_serializing)]
+    hash: u64,
+    #[serde(rename = "changedAt")]
+    changed_at: i64,
+    #[serde(rename = "checkedAt")]
+    checked_at: i64,
+}
+
 #[derive(Clone)]
 struct AppState {
     http: Client,
     cache: Arc<RwLock<HashMap<String, CacheEntry>>>,
+    cam_frames: Arc<RwLock<HashMap<u64, CamFrameMeta>>>,
     diary: DiaryStore,
     started_at: Instant,
     commit: String,
@@ -82,6 +99,7 @@ impl AppState {
         Self {
             http,
             cache: Arc::new(RwLock::new(HashMap::new())),
+            cam_frames: Arc::new(RwLock::new(HashMap::new())),
             diary,
             started_at: Instant::now(),
             commit: env::var("APP_COMMIT").unwrap_or_else(|_| "dev".into()),
@@ -410,15 +428,51 @@ async fn api_camera_image(State(st): State<AppState>, Path(id): Path<u64>) -> Re
                 .unwrap_or("image/jpeg")
                 .to_string();
             match resp.bytes().await {
-                Ok(bytes) => (
-                    StatusCode::OK,
-                    [
-                        (header::CONTENT_TYPE, HeaderValue::from_str(&ct).unwrap_or_else(|_| HeaderValue::from_static("image/jpeg"))),
-                        (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
-                    ],
-                    bytes,
-                )
-                    .into_response(),
+                Ok(bytes) => {
+                    let mut hasher = DefaultHasher::new();
+                    bytes.as_ref().hash(&mut hasher);
+                    let frame_hash = hasher.finish();
+                    let now_sec = OffsetDateTime::now_utc().unix_timestamp();
+
+                    let (changed_at, checked_at) = {
+                        let mut guard = st.cam_frames.write().await;
+                        let entry = guard.entry(id).or_insert(CamFrameMeta {
+                            hash: frame_hash,
+                            changed_at: now_sec,
+                            checked_at: now_sec,
+                        });
+                        if entry.hash != frame_hash {
+                            entry.hash = frame_hash;
+                            entry.changed_at = now_sec;
+                        }
+                        entry.checked_at = now_sec;
+                        (entry.changed_at, entry.checked_at)
+                    };
+
+                    (
+                        StatusCode::OK,
+                        [
+                            (
+                                header::CONTENT_TYPE,
+                                HeaderValue::from_str(&ct)
+                                    .unwrap_or_else(|_| HeaderValue::from_static("image/jpeg")),
+                            ),
+                            (header::CACHE_CONTROL, HeaderValue::from_static("no-store")),
+                            (
+                                HeaderName::from_static("x-frame-changed-at"),
+                                HeaderValue::from_str(&changed_at.to_string())
+                                    .unwrap_or_else(|_| HeaderValue::from_static("0")),
+                            ),
+                            (
+                                HeaderName::from_static("x-frame-checked-at"),
+                                HeaderValue::from_str(&checked_at.to_string())
+                                    .unwrap_or_else(|_| HeaderValue::from_static("0")),
+                            ),
+                        ],
+                        bytes,
+                    )
+                        .into_response()
+                }
                 Err(e) => (StatusCode::BAD_GATEWAY, format!("read error: {e}")).into_response(),
             }
         }
@@ -429,6 +483,18 @@ async fn api_camera_image(State(st): State<AppState>, Path(id): Path<u64>) -> Re
             .into_response(),
         Err(e) => (StatusCode::BAD_GATEWAY, format!("fetch error: {e}")).into_response(),
     }
+}
+
+async fn api_camera_freshness(State(st): State<AppState>) -> impl IntoResponse {
+    let guard = st.cam_frames.read().await;
+    let map: HashMap<String, CamFrameMeta> = guard
+        .iter()
+        .map(|(k, v)| (k.to_string(), v.clone()))
+        .collect();
+    Json(json!({
+        "now": OffsetDateTime::now_utc().unix_timestamp(),
+        "frames": map,
+    }))
 }
 
 // ---------- Telemetry (NWS, Frost Quake, AQI/Smoke, Grand River, Aurora Kp) ----------
@@ -566,19 +632,22 @@ fn compute_frost_quake(hourly: Option<&Value>, current_temp_f: f64) -> Value {
 async fn fetch_telemetry(st: &AppState) -> Result<Value, String> {
     st.cached("telemetry", Duration::from_secs(120), || async {
             let om_wx_url = format!(
-                "https://api.open-meteo.com/v1/forecast?latitude={GR_LAT}&longitude={GR_LON}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,weather_code&hourly=temperature_2m,soil_temperature_0cm,soil_temperature_6cm,soil_moisture_0_to_1cm,precipitation&past_days=2&forecast_days=1&temperature_unit=fahrenheit&wind_speed_unit=mph"
+                "https://api.open-meteo.com/v1/forecast?latitude={GR_LAT}&longitude={GR_LON}&current=temperature_2m,apparent_temperature,relative_humidity_2m,precipitation,wind_speed_10m,wind_direction_10m,wind_gusts_10m,pressure_msl,cloud_cover,weather_code&hourly=temperature_2m,pressure_msl,soil_temperature_0cm,soil_temperature_6cm,soil_moisture_0_to_1cm,precipitation&daily=sunrise,sunset,daylight_duration&past_days=2&forecast_days=1&temperature_unit=fahrenheit&wind_speed_unit=mph&timezone=America%2FDetroit"
             );
             let om_aqi_url = format!(
                 "https://air-quality-api.open-meteo.com/v1/air-quality?latitude={GR_LAT}&longitude={GR_LON}&current=us_aqi,pm10,pm2_5,carbon_monoxide,nitrogen_dioxide,ozone"
             );
 
-            let (nws_obs, nws_alerts, om_wx, om_aqi, usgs_river, noaa_kp) = tokio::join!(
+            let (nws_obs, nws_alerts, om_wx, om_aqi, usgs_river, noaa_kp, metar_res, ndbc_hln, ndbc_mkg) = tokio::join!(
                 st.fetch_json("https://api.weather.gov/stations/KGRR/observations/latest"),
                 st.fetch_json("https://api.weather.gov/alerts/active?zone=MIZ057"),
                 st.fetch_json(&om_wx_url),
                 st.fetch_json(&om_aqi_url),
                 st.fetch_json("https://waterservices.usgs.gov/nwis/iv/?format=json&sites=04119000&parameterCd=00060,00065&siteStatus=all"),
                 st.fetch_json("https://services.swpc.noaa.gov/products/noaa-planetary-k-index.json"),
+                st.fetch_json("https://aviationweather.gov/api/data/metar?ids=KGRR&format=json&hours=4"),
+                st.fetch_text("https://www.ndbc.noaa.gov/data/realtime2/HLNM4.txt"),
+                st.fetch_text("https://www.ndbc.noaa.gov/data/realtime2/MKGM4.txt"),
             );
 
             let p = nws_obs.as_ref().ok().and_then(|v| v.get("properties"));
@@ -633,7 +702,53 @@ async fn fetch_telemetry(st: &AppState) -> Result<Value, String> {
                 "pressureHpa": pressure_hpa,
                 "visibilityMi": visibility_mi,
                 "cloudCoverPct": om_cur.and_then(|c| c.get("cloud_cover").and_then(Value::as_f64)),
+                "weatherCode": om_cur.and_then(|c| c.get("weather_code").and_then(Value::as_i64)),
+                "precipMm": om_cur.and_then(|c| c.get("precipitation").and_then(Value::as_f64)),
                 "observedAt": p.and_then(|x| x.get("timestamp").and_then(Value::as_str)).map(String::from).unwrap_or_else(now_iso),
+            });
+
+            let metar = metar_res.as_ref().ok().and_then(parse_metar);
+            let lake_michigan = build_lake_michigan(
+                ndbc_hln.as_deref().ok(),
+                ndbc_mkg.as_deref().ok(),
+                temp_f,
+                weather.get("windDirDeg").and_then(Value::as_f64),
+            );
+
+            // Daily sunrise/sunset (past_days=2 => index 2 is today!)
+            let daily = om.and_then(|v| v.get("daily"));
+            let today_idx = daily
+                .and_then(|d| d.get("sunrise").and_then(Value::as_array))
+                .map(|a| a.len().saturating_sub(1))
+                .unwrap_or(0);
+            let sunrise = daily
+                .and_then(|d| d.get("sunrise").and_then(Value::as_array))
+                .and_then(|a| a.get(today_idx))
+                .and_then(Value::as_str);
+            let sunset = daily
+                .and_then(|d| d.get("sunset").and_then(Value::as_array))
+                .and_then(|a| a.get(today_idx))
+                .and_then(Value::as_str);
+            let daylight_secs = daily
+                .and_then(|d| d.get("daylight_duration").and_then(Value::as_array))
+                .and_then(|a| a.get(today_idx))
+                .and_then(Value::as_f64);
+            let astronomy = compute_astronomy(OffsetDateTime::now_utc(), sunrise, sunset, daylight_secs);
+
+            // 24h hourly series for instant sparklines (slice ending at hour 48 = now)
+            let extract_24h = |key: &str| -> Vec<f64> {
+                om.and_then(|v| v.pointer(&format!("/hourly/{key}")))
+                    .and_then(Value::as_array)
+                    .map(|arr| {
+                        let end = arr.len().min(49);
+                        let start = end.saturating_sub(24);
+                        arr[start..end].iter().filter_map(Value::as_f64).collect()
+                    })
+                    .unwrap_or_default()
+            };
+            let sparklines = json!({
+                "temp24h": extract_24h("temperature_2m"),
+                "pressure24h": extract_24h("pressure_msl"),
             });
 
             let frost_quake = compute_frost_quake(om.and_then(|v| v.get("hourly")), temp_f.unwrap_or(32.0));
@@ -744,6 +859,10 @@ async fn fetch_telemetry(st: &AppState) -> Result<Value, String> {
             Ok(json!({
                 "updatedAt": now_iso(),
                 "weather": weather,
+                "metar": metar,
+                "lakeMichigan": lake_michigan,
+                "astronomy": astronomy,
+                "sparklines": sparklines,
                 "frostQuake": frost_quake,
                 "alerts": alerts,
                 "airQuality": air_quality,
@@ -1056,6 +1175,9 @@ async fn run_telemetry_diary_loop(st: AppState) {
             temp_f: tel
                 .as_ref()
                 .and_then(|v| v.pointer("/weather/tempF").and_then(Value::as_f64)),
+            pressure_hpa: tel
+                .as_ref()
+                .and_then(|v| v.pointer("/weather/pressureHpa").and_then(Value::as_f64)),
             frost_score: tel
                 .as_ref()
                 .and_then(|v| v.pointer("/frostQuake/score").and_then(Value::as_i64)),
@@ -1097,6 +1219,45 @@ async fn run_telemetry_diary_loop(st: AppState) {
             Err(e) => warn!("failed to prune 30d diary: {e}"),
             _ => {}
         }
+    }
+}
+
+// ---------- Consumers Energy Outages (Kent County) ----------
+async fn api_outages(State(st): State<AppState>) -> Response {
+    let res = st
+        .cached("outages", Duration::from_secs(90), || async {
+            let county_url = "https://www.consumersenergy.com/arcgispublic/rest/services/CEOutageMap/MapServer/3/query?where=COUNTY_NAME%3D%27KENT%27&outFields=COUNTY_NAME,CUSTOMER_COUNT,OUTAGE_COUNT,PCT_CUSTOMERS_OUT,CRITICAL_COUNT,PRIORITY_COUNT&returnGeometry=false&f=json";
+            let jobs_url = "https://www.consumersenergy.com/arcgispublic/rest/services/CEOutageMap/MapServer/5/query?where=1%3D1&geometry=-85.95,42.75,-85.30,43.22&geometryType=esriGeometryEnvelope&inSR=4326&spatialRel=esriSpatialRelIntersects&outFields=JOB_ID,CUSTOMER_COUNT,CAUSE_DESC,OUTAGE_TIME,EST_TIME_RESTORATION,CREW_ASSIGNED&outSR=4326&f=json";
+            let (county_res, jobs_res) =
+                tokio::join!(st.fetch_json(county_url), st.fetch_json(jobs_url));
+            Ok(parse_consumers_outages(
+                county_res.as_ref().ok(),
+                jobs_res.as_ref().ok(),
+                now_iso(),
+            ))
+        })
+        .await;
+
+    match res {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
+    }
+}
+
+// ---------- The Rapid Live Bus Fleet ----------
+async fn api_transit(State(st): State<AppState>) -> Response {
+    let res = st
+        .cached("transit", Duration::from_secs(15), || async {
+            let raw = st
+                .fetch_json("https://connect.ridetherapid.org/InfoPoint/rest/Routes/GetVisibleRoutes")
+                .await?;
+            Ok(parse_rapid_transit(&raw, now_iso()))
+        })
+        .await;
+
+    match res {
+        Ok(v) => Json(v).into_response(),
+        Err(e) => (StatusCode::BAD_GATEWAY, Json(json!({ "error": e }))).into_response(),
     }
 }
 
@@ -1348,9 +1509,12 @@ async fn main() {
         .route("/api/health", get(api_health))
         .route("/api/cameras", get(api_cameras))
         .route("/api/camera-image/{id}", get(api_camera_image))
+        .route("/api/camera-freshness", get(api_camera_freshness))
         .route("/api/telemetry", get(api_telemetry))
         .route("/api/airspace", get(api_airspace))
         .route("/api/seismic", get(api_seismic))
+        .route("/api/outages", get(api_outages))
+        .route("/api/transit", get(api_transit))
         .route("/api/radar", get(api_radar))
         .route("/api/news", get(api_news))
         .route("/api/event", post(api_record_event))

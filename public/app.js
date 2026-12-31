@@ -1,17 +1,23 @@
+import { VirtualSkyline } from '/skyline.js';
+
 const GR_CENTER = [42.9634, -85.6681];
 
 const state = {
   cameras: [],
   filteredCameras: [],
+  camFreshness: {},
   camFilter: 'skyline',
   camSearch: '',
   telemetry: null,
   airspace: null,
   seismic: null,
+  outages: null,
+  transit: null,
+  diary: null,
   news: null,
   newsFilter: 'all',
   radar: { host: '', frames: [], idx: 0, playing: false, timer: null, layer: null },
-  layersVisible: { cameras: true, aircraft: true, radar: true, seismic: true },
+  layersVisible: { cameras: true, aircraft: true, outages: true, buses: false, radar: true, seismic: true },
   modalCamId: null,
   modalTimer: null,
   skylineTimer: null,
@@ -44,7 +50,7 @@ function showToast(msg, isError = false) {
   state.toastTimer = setTimeout(() => el.classList.add('hidden'), 3200);
 }
 
-// ---------- Clock ----------
+// ---------- Clock & Time Formatters ----------
 function updateClock() {
   const now = new Date();
   $('#liveClock').textContent = now.toLocaleTimeString('en-US', {
@@ -58,13 +64,43 @@ function updateClock() {
 setInterval(updateClock, 1000);
 updateClock();
 
+function fmtClockEst(dateInput) {
+  if (!dateInput) return '—';
+  const d = typeof dateInput === 'number'
+    ? new Date(dateInput > 1e12 ? dateInput : dateInput * 1000)
+    : new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '—';
+  return d.toLocaleTimeString('en-US', {
+    timeZone: 'America/Detroit',
+    hour: 'numeric',
+    minute: '2-digit',
+  });
+}
+
+function fmtIsoLocalTime(isoLocal) {
+  // Open-Meteo local ISO like "2026-12-31T08:14"
+  if (!isoLocal || !isoLocal.includes('T')) return '—';
+  const [hStr, mStr] = isoLocal.split('T')[1].split(':');
+  const h = Number(hStr);
+  const ampm = h >= 12 ? 'PM' : 'AM';
+  const h12 = h % 12 || 12;
+  return `${h12}:${mStr} ${ampm}`;
+}
+
 function relTime(ts) {
   if (!ts) return '';
-  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  const ms = ts > 1e12 ? ts : ts * 1000;
+  const diffSec = Math.max(0, Math.floor((Date.now() - ms) / 1000));
   if (diffSec < 60) return `${diffSec}s ago`;
   if (diffSec < 3600) return `${Math.floor(diffSec / 60)}m ago`;
   if (diffSec < 86400) return `${Math.floor(diffSec / 3600)}h ago`;
   return `${Math.floor(diffSec / 86400)}d ago`;
+}
+
+function degToCompass(deg) {
+  if (deg == null) return '';
+  const dirs = ['N', 'NNE', 'NE', 'ENE', 'E', 'ESE', 'SE', 'SSE', 'S', 'SSW', 'SW', 'WSW', 'W', 'WNW', 'NW', 'NNW'];
+  return dirs[Math.round(((deg % 360) / 22.5)) % 16];
 }
 
 function escapeHtml(s) {
@@ -74,6 +110,48 @@ function escapeHtml(s) {
     .replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;');
 }
+
+// ---------- Mini SVG Sparkline Helper ----------
+function drawSparkline(svgEl, values, color = '#5ac8fa') {
+  if (!svgEl) return;
+  const nums = (values || []).filter((v) => typeof v === 'number' && Number.isFinite(v));
+  if (nums.length < 2) {
+    svgEl.innerHTML = `<line x1="0" y1="12" x2="100%" y2="12" stroke="rgba(255,255,255,0.12)" stroke-dasharray="2 3" stroke-width="1"/>`;
+    return;
+  }
+  const vb = svgEl.viewBox.baseVal;
+  const w = vb.width || 100;
+  const h = vb.height || 22;
+  const pad = 2;
+  const min = Math.min(...nums);
+  const max = Math.max(...nums);
+  const span = max - min || 1;
+  const pts = nums.map((v, i) => {
+    const x = (i / (nums.length - 1)) * w;
+    const y = h - pad - ((v - min) / span) * (h - pad * 2);
+    return [x.toFixed(1), y.toFixed(1)];
+  });
+  const line = pts.map(([x, y]) => `${x},${y}`).join(' ');
+  const area = `0,${h} ${line} ${w},${h}`;
+  const [lx, ly] = pts[pts.length - 1];
+  const gid = `sg_${svgEl.id}`;
+  svgEl.innerHTML = `
+    <defs>
+      <linearGradient id="${gid}" x1="0" y1="0" x2="0" y2="1">
+        <stop offset="0%" stop-color="${color}" stop-opacity="0.32"/>
+        <stop offset="100%" stop-color="${color}" stop-opacity="0"/>
+      </linearGradient>
+    </defs>
+    <polygon points="${area}" fill="url(#${gid})"/>
+    <polyline points="${line}" fill="none" stroke="${color}" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+    <circle cx="${lx}" cy="${ly}" r="2.2" fill="${color}"/>
+  `;
+}
+
+// ---------- Virtualized Grand Rapids Skyline ----------
+const skyline = new VirtualSkyline($('#skylineCanvas'), (camId) => {
+  openCameraModal(camId);
+});
 
 // ---------- Interactive Leaflet Map ----------
 const map = L.map('map', {
@@ -91,23 +169,39 @@ L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {
 
 const cameraLayer = L.layerGroup().addTo(map);
 const aircraftLayer = L.layerGroup().addTo(map);
+const outageLayer = L.layerGroup().addTo(map);
+const busLayer = L.layerGroup(); // toggled on demand
 const seismicLayer = L.layerGroup().addTo(map);
 
-// ---------- Layer Toggles ----------
+function setLayerVisible(key, visible) {
+  state.layersVisible[key] = visible;
+  const chip = $(`.layer-toggles .chip[data-layer="${key}"]`);
+  if (chip) chip.classList.toggle('active', visible);
+  if (key === 'buses') $('#btnToggleBusLayer').classList.toggle('active', visible);
+  if (key === 'cameras') visible ? cameraLayer.addTo(map) : map.removeLayer(cameraLayer);
+  if (key === 'aircraft') visible ? aircraftLayer.addTo(map) : map.removeLayer(aircraftLayer);
+  if (key === 'outages') visible ? outageLayer.addTo(map) : map.removeLayer(outageLayer);
+  if (key === 'buses') visible ? busLayer.addTo(map) : map.removeLayer(busLayer);
+  if (key === 'seismic') visible ? seismicLayer.addTo(map) : map.removeLayer(seismicLayer);
+  if (key === 'radar') {
+    if (visible) renderRadarFrame();
+    else if (state.radar.layer) { map.removeLayer(state.radar.layer); state.radar.layer = null; }
+  }
+}
+
 $$('.layer-toggles .chip[data-layer]').forEach((btn) => {
   btn.addEventListener('click', () => {
     const key = btn.dataset.layer;
-    state.layersVisible[key] = !state.layersVisible[key];
-    btn.classList.toggle('active', state.layersVisible[key]);
-    trackEvent('layer_toggle', key, state.layersVisible[key] ? 'on' : 'off');
-    if (key === 'cameras') state.layersVisible.cameras ? cameraLayer.addTo(map) : map.removeLayer(cameraLayer);
-    if (key === 'aircraft') state.layersVisible.aircraft ? aircraftLayer.addTo(map) : map.removeLayer(aircraftLayer);
-    if (key === 'seismic') state.layersVisible.seismic ? seismicLayer.addTo(map) : map.removeLayer(seismicLayer);
-    if (key === 'radar') {
-      if (state.layersVisible.radar) renderRadarFrame();
-      else if (state.radar.layer) { map.removeLayer(state.radar.layer); state.radar.layer = null; }
-    }
+    const next = !state.layersVisible[key];
+    setLayerVisible(key, next);
+    trackEvent('layer_toggle', key, next ? 'on' : 'off');
   });
+});
+
+$('#btnToggleBusLayer').addEventListener('click', () => {
+  const next = !state.layersVisible.buses;
+  setLayerVisible('buses', next);
+  trackEvent('layer_toggle', 'buses', next ? 'on' : 'off');
 });
 
 // ---------- Radar (RainViewer) ----------
@@ -120,8 +214,7 @@ function renderRadarFrame() {
   next.addTo(map);
   if (state.radar.layer) map.removeLayer(state.radar.layer);
   state.radar.layer = next;
-  const d = new Date(f.time * 1000);
-  $('#radarTime').textContent = `Radar: ${d.toLocaleTimeString('en-US', { timeZone: 'America/Detroit', hour: 'numeric', minute: '2-digit' })}`;
+  $('#radarTime').textContent = `Radar: ${fmtClockEst(f.time)}`;
 }
 
 $('#btnRadarPlay').addEventListener('click', () => {
@@ -148,7 +241,39 @@ async function loadRadar() {
   renderRadarFrame();
 }
 
-// ---------- Cameras ----------
+// ---------- Cameras & Honest Frame Freshness ----------
+function formatCamBadge(camId) {
+  const meta = state.camFreshness[String(camId)];
+  if (!meta?.changedAt) return { text: 'Snapshot', stale: false };
+  const ageSec = Math.max(0, Math.floor(Date.now() / 1000) - meta.changedAt);
+  const timeStr = fmtClockEst(meta.changedAt);
+  if (ageSec >= 900) {
+    return { text: `Stale ${Math.floor(ageSec / 60)}m`, stale: true };
+  }
+  const ageTxt = ageSec < 60 ? 'just now' : `${Math.floor(ageSec / 60)}m ago`;
+  return { text: `${timeStr} · ${ageTxt}`, stale: false };
+}
+
+function updateCamTimestampBadges() {
+  $$('.cam-tile[data-cam-id], .cam-tile[data-sky-id]').forEach((tile) => {
+    const id = tile.dataset.camId || tile.dataset.skyId;
+    const badge = tile.querySelector('.cam-ts-badge');
+    if (!badge || !id) return;
+    const info = formatCamBadge(id);
+    badge.textContent = info.text;
+    badge.classList.toggle('stale', info.stale);
+  });
+}
+
+async function syncCameraFreshness() {
+  try {
+    const data = await fetch('/api/camera-freshness').then((r) => r.json());
+    state.camFreshness = data.frames || {};
+    updateCamTimestampBadges();
+    $('#camSyncTs').textContent = `CHECKED ${fmtClockEst(Date.now()).toUpperCase()}`;
+  } catch (_) {}
+}
+
 function applyCameraFilter() {
   const q = state.camSearch.trim().toLowerCase();
   state.filteredCameras = state.cameras.filter((c) => {
@@ -169,22 +294,24 @@ function renderCameraGrid() {
   }
   const ts = Date.now();
   grid.innerHTML = shown
-    .map(
-      (c) => `
-      <div class="cam-tile" data-cam-id="${c.id}" title="${escapeHtml(c.title)}">
-        <img src="/api/camera-image/${c.id}?t=${ts}" loading="lazy" alt="${escapeHtml(c.title)}" />
-        <span class="cam-live-dot">LIVE</span>
-        <div class="cam-overlay">
-          <span class="cam-title">${escapeHtml(c.title)}</span>
-          <span class="cam-dist tabular">${c.distMi} mi</span>
-        </div>
-      </div>`
-    )
+    .map((c) => {
+      const info = formatCamBadge(c.id);
+      return `
+        <div class="cam-tile" data-cam-id="${c.id}" title="${escapeHtml(c.title)}">
+          <img src="/api/camera-image/${c.id}?t=${ts}" loading="lazy" alt="${escapeHtml(c.title)}" />
+          <span class="cam-ts-badge ${info.stale ? 'stale' : ''}">${escapeHtml(info.text)}</span>
+          <div class="cam-overlay">
+            <span class="cam-title">${escapeHtml(c.title)}</span>
+            <span class="cam-dist tabular">${c.distMi} mi</span>
+          </div>
+        </div>`;
+    })
     .join('');
 
   grid.querySelectorAll('.cam-tile').forEach((el) => {
     el.addEventListener('click', () => openCameraModal(Number(el.dataset.camId)));
   });
+  setTimeout(syncCameraFreshness, 1200);
 }
 
 function refreshVisibleCameraImages() {
@@ -195,6 +322,7 @@ function refreshVisibleCameraImages() {
     tmp.onload = () => { img.src = tmp.src; };
     tmp.src = `${base}?t=${ts}`;
   });
+  setTimeout(syncCameraFreshness, 1400);
 }
 
 function renderCameraMarkers() {
@@ -218,6 +346,7 @@ async function loadCameras() {
   state.cameras = data.cameras || [];
   $('#mapCamCount').textContent = state.cameras.length;
   $('#totalCamCount').textContent = state.cameras.length;
+  skyline.update({ cameras: state.cameras });
   renderCameraMarkers();
   applyCameraFilter();
 }
@@ -243,16 +372,29 @@ function openCameraModal(camId) {
   state.modalCamId = camId;
   trackEvent('camera_open', cam.title, String(cam.id));
   $('#modalCamTitle').textContent = cam.title;
-  $('#modalCamMeta').textContent = `MDOT CAM #${cam.id} · ${cam.distMi} MI FROM DOWNTOWN · ${cam.direction || 'LIVE FEED'}`;
-  const updateImg = () => {
-    const ts = Date.now();
-    const tmp = new Image();
-    tmp.onload = () => {
-      $('#modalCamImg').src = tmp.src;
-      $('#modalStamp').textContent = `LIVE · ${new Date().toLocaleTimeString('en-US', { timeZone: 'America/Detroit' })}`;
-    };
-    tmp.src = `/api/camera-image/${cam.id}?t=${ts}`;
+  $('#modalCamMeta').textContent = `MDOT CAM #${cam.id} · ${cam.distMi} MI FROM DOWNTOWN · ${cam.direction || 'SNAPSHOT FEED'}`;
+
+  const updateImg = async () => {
+    try {
+      const res = await fetch(`/api/camera-image/${cam.id}?t=${Date.now()}`, { cache: 'no-store' });
+      if (!res.ok) return;
+      const changedAt = Number(res.headers.get('x-frame-changed-at') || 0);
+      const checkedAt = Number(res.headers.get('x-frame-checked-at') || 0);
+      const blob = await res.blob();
+      const url = URL.createObjectURL(blob);
+      const prev = $('#modalCamImg').dataset.blobUrl;
+      $('#modalCamImg').src = url;
+      $('#modalCamImg').dataset.blobUrl = url;
+      if (prev) URL.revokeObjectURL(prev);
+      if (changedAt) {
+        state.camFreshness[String(cam.id)] = { changedAt, checkedAt };
+        $('#modalStamp').textContent = `FRAME ${fmtClockEst(changedAt)} (${relTime(changedAt)}) · CHECKED ${fmtClockEst(checkedAt)}`;
+      } else {
+        $('#modalStamp').textContent = `CHECKED ${fmtClockEst(Date.now())}`;
+      }
+    } catch (_) {}
   };
+
   updateImg();
   clearInterval(state.modalTimer);
   state.modalTimer = setInterval(updateImg, 5000);
@@ -283,17 +425,18 @@ function renderSkylineMosaic() {
   const skylineCams = state.cameras.filter((c) => c.skyline).slice(0, 6);
   const ts = Date.now();
   $('#skylineMosaic').innerHTML = skylineCams
-    .map(
-      (c) => `
-      <div class="cam-tile" data-sky-id="${c.id}">
-        <img src="/api/camera-image/${c.id}?t=${ts}" alt="${escapeHtml(c.title)}" />
-        <span class="cam-live-dot">LIVE</span>
-        <div class="cam-overlay">
-          <span class="cam-title">${escapeHtml(c.title)}</span>
-          <span class="cam-dist tabular">${c.distMi} mi</span>
-        </div>
-      </div>`
-    )
+    .map((c) => {
+      const info = formatCamBadge(c.id);
+      return `
+        <div class="cam-tile" data-sky-id="${c.id}">
+          <img src="/api/camera-image/${c.id}?t=${ts}" alt="${escapeHtml(c.title)}" />
+          <span class="cam-ts-badge ${info.stale ? 'stale' : ''}">${escapeHtml(info.text)}</span>
+          <div class="cam-overlay">
+            <span class="cam-title">${escapeHtml(c.title)}</span>
+            <span class="cam-dist tabular">${c.distMi} mi</span>
+          </div>
+        </div>`;
+    })
     .join('');
   $$('#skylineMosaic .cam-tile').forEach((el) => {
     el.addEventListener('click', () => {
@@ -301,6 +444,7 @@ function renderSkylineMosaic() {
       openCameraModal(Number(el.dataset.skyId));
     });
   });
+  setTimeout(syncCameraFreshness, 1200);
 }
 
 function openSkylineModal() {
@@ -315,6 +459,7 @@ function openSkylineModal() {
       tmp.onload = () => { img.src = tmp.src; };
       tmp.src = `${base}?t=${ts}`;
     });
+    setTimeout(syncCameraFreshness, 1200);
   }, 8000);
   $('#skylineModal').classList.remove('hidden');
 }
@@ -341,11 +486,35 @@ document.addEventListener('keydown', (e) => {
   if (state.modalCamId != null && e.key === 'ArrowLeft') stepModalCam(-1);
 });
 
-// ---------- Telemetry (Weather, Frost Quake, AQI, River, Kp) ----------
+// ---------- Telemetry (Weather, METAR, Lake MI, Astronomy, Frost, AQI, River, Kp) ----------
 async function loadTelemetry() {
   const data = await fetch('/api/telemetry').then((r) => r.json());
   state.telemetry = data;
-  const { weather, frostQuake, alerts, airQuality, river, spaceWeather } = data;
+  skyline.update({ telemetry: data });
+
+  const { weather, metar, lakeMichigan, astronomy, sparklines, frostQuake, alerts, airQuality, river, spaceWeather } = data;
+  const syncLabel = fmtClockEst(data.updatedAt);
+
+  // Skyline HUD
+  if (astronomy) {
+    $('#skyPhaseLabel').textContent = `${astronomy.skyPhase} · Sun ${astronomy.solarElevationDeg}°`;
+    $('#skySunSummary').textContent = `Sunrise ${fmtIsoLocalTime(astronomy.sunrise)} · Sunset ${fmtIsoLocalTime(astronomy.sunset)}`;
+    $('#astroPhase').textContent = `${astronomy.skyPhase} (${astronomy.solarElevationDeg}°)`;
+    $('#astroSunrise').textContent = fmtIsoLocalTime(astronomy.sunrise);
+    $('#astroSunset').textContent = `Sunset ${fmtIsoLocalTime(astronomy.sunset)}`;
+    $('#astroDaylight').textContent = astronomy.daylightHrs != null ? `${astronomy.daylightHrs.toFixed(1)} hrs` : '—';
+    $('#astroElev').textContent = `Sun ${astronomy.solarElevationDeg}°`;
+    $('#astroMoon').textContent = astronomy.moonPhaseName || '—';
+    $('#astroMoonSub').textContent = `${astronomy.moonIllumPct ?? 0}% lit · Day ${astronomy.moonAgeDays ?? '—'}`;
+  }
+  if (metar) {
+    const flt = $('#skyFltCat');
+    flt.textContent = `KGRR ${metar.fltCat}`;
+    flt.className = `status-pill ${metar.fltCat === 'VFR' ? 'ok' : metar.fltCat === 'MVFR' ? 'warn' : 'danger'}`;
+    const ceilStr = metar.ceilingFt != null ? `Ceiling ${metar.ceilingFt.toLocaleString()} ft` : 'Sky Clear';
+    $('#skyMetarSummary').textContent = `${ceilStr} · ${metar.altimInHg ? metar.altimInHg + ' inHg' : ''} (${metar.presTrendLabel})`;
+  }
+  $('#skyUpdatedAt').textContent = `Obs ${fmtClockEst(metar?.obsTime || weather?.observedAt)}`;
 
   // Alerts strip
   const strip = $('#alertStrip');
@@ -360,8 +529,7 @@ async function loadTelemetry() {
   if (frostQuake) {
     const badge = $('#frostBadge');
     badge.textContent = `${frostQuake.level} Risk`;
-    badge.className = `status-pill ${frostQuake.score >= 45 ? 'warn' : 'ok'}`;
-    if (frostQuake.score >= 70) badge.className = 'status-pill danger';
+    badge.className = `status-pill ${frostQuake.score >= 70 ? 'danger' : frostQuake.score >= 45 ? 'warn' : 'ok'}`;
     $('#frostScore').textContent = `${frostQuake.score} / 100`;
     $('#frostBar').style.width = `${frostQuake.score}%`;
     $('#frostSummary').textContent = frostQuake.factors?.length
@@ -373,15 +541,35 @@ async function loadTelemetry() {
     $('#statSoilMoist').textContent = frostQuake.soilMoisturePct != null ? `${frostQuake.soilMoisturePct}%` : '—';
   }
 
-  // Weather
+  // Weather & METAR
   if (weather) {
     $('#wxTemp').textContent = weather.tempF != null ? `${Math.round(weather.tempF)}°` : '--°';
     $('#wxDesc').textContent = weather.description || 'Live Conditions';
-    const gust = weather.windGustMph ? ` (gust ${Math.round(weather.windGustMph)})` : '';
-    $('#wxFeels').textContent = `Feels like ${weather.feelsLikeF != null ? Math.round(weather.feelsLikeF) + '°' : '--'} · Wind ${weather.windMph ?? '--'} mph${gust}`;
-    $('#wxPressure').textContent = weather.pressureHpa != null ? `${weather.pressureHpa} hPa` : '—';
-    $('#wxVis').textContent = weather.visibilityMi != null ? `${weather.visibilityMi} mi` : '—';
+    const dir = degToCompass(weather.windDirDeg);
+    const gust = weather.windGustMph ? ` (g${Math.round(weather.windGustMph)})` : '';
+    $('#wxFeels').textContent = `Feels ${weather.feelsLikeF != null ? Math.round(weather.feelsLikeF) + '°' : '--'} · ${dir} ${weather.windMph ?? '--'} mph${gust}`;
     $('#wxHum').textContent = weather.humidityPct != null ? `${weather.humidityPct}%` : '—';
+  }
+  if (metar) {
+    const arrow = metar.presTrendLabel === 'Rising' ? '↑' : metar.presTrendLabel === 'Falling' ? '↓' : '→';
+    $('#wxAltim').textContent = metar.altimInHg ? `${metar.altimInHg}" ${arrow}` : (weather?.pressureHpa ? `${weather.pressureHpa} hPa` : '—');
+    const ceil = metar.ceilingFt != null ? `${(metar.ceilingFt / 1000).toFixed(1)}k ft` : 'CLR';
+    const vis = metar.visibMi != null ? `${metar.visibMi}mi` : (weather?.visibilityMi ? `${weather.visibilityMi}mi` : '—');
+    $('#wxCeiling').textContent = `${ceil} · ${vis}`;
+    $('#metarRaw').textContent = metar.rawOb || 'METAR KGRR unavailable';
+    $('#metarRaw').title = metar.rawOb || '';
+  } else if (weather) {
+    $('#wxAltim').textContent = weather.pressureHpa ? `${weather.pressureHpa} hPa` : '—';
+    $('#wxCeiling').textContent = weather.visibilityMi ? `${weather.visibilityMi} mi` : '—';
+  }
+  $('#tsWeather').innerHTML = `<span>KGRR obs ${fmtClockEst(metar?.obsTime || weather?.observedAt)}</span><span>Synced ${syncLabel}</span>`;
+
+  // 24h Sparklines (instant Open-Meteo 24h series)
+  if (sparklines?.temp24h?.length) {
+    drawSparkline($('#sparkTemp'), sparklines.temp24h, '#5ac8fa');
+  }
+  if (sparklines?.pressure24h?.length) {
+    drawSparkline($('#sparkPressure'), sparklines.pressure24h, '#bf5af2');
   }
 
   // Air Quality / Smoke
@@ -391,7 +579,7 @@ async function loadTelemetry() {
       sb.textContent = 'Smoke Elevated';
       sb.className = 'status-pill danger';
     } else if ((airQuality.usAqi ?? 0) > 50) {
-      sb.textContent = `Moderate AQI ${airQuality.usAqi}`;
+      sb.textContent = `Moderate · AQI ${airQuality.usAqi}`;
       sb.className = 'status-pill warn';
     } else {
       sb.textContent = `Clear · AQI ${airQuality.usAqi ?? '—'}`;
@@ -402,6 +590,24 @@ async function loadTelemetry() {
     $('#aqPm10').textContent = airQuality.pm10 != null ? `${airQuality.pm10}` : '—';
     $('#aqCo').textContent = airQuality.co != null ? `${Math.round(airQuality.co)}` : '—';
     $('#aqO3').textContent = airQuality.ozone != null ? `${Math.round(airQuality.ozone)}` : '—';
+  }
+
+  // Lake Michigan Lake-Effect Engine
+  if (lakeMichigan) {
+    const lb = $('#lakeBadge');
+    lb.textContent = `Lake-Effect: ${lakeMichigan.lakeEffectLevel}`;
+    lb.className = `status-pill ${
+      lakeMichigan.lakeEffectLevel === 'Active' ? 'danger' :
+      lakeMichigan.lakeEffectLevel === 'Watch' ? 'warn' : 'ok'
+    }`;
+    $('#lakeWater').textContent = lakeMichigan.waterTempF != null ? `${lakeMichigan.waterTempF.toFixed(1)}°F` : '—';
+    $('#lakeDelta').textContent = lakeMichigan.deltaTF != null ? `+${lakeMichigan.deltaTF.toFixed(1)}°F` : '—';
+    const ldir = degToCompass(lakeMichigan.lakeWindDir);
+    $('#lakeWind').textContent = lakeMichigan.lakeWindMph != null
+      ? `${ldir} ${Math.round(lakeMichigan.lakeWindMph)} mph`
+      : '—';
+    $('#lakeSummary').textContent = lakeMichigan.summary || '';
+    $('#tsLake').innerHTML = `<span>NDBC obs ${fmtClockEst(lakeMichigan.observedAt)}</span><span>Synced ${syncLabel}</span>`;
   }
 
   // River
@@ -419,6 +625,114 @@ async function loadTelemetry() {
   updateBoomBanner();
 }
 
+// ---------- Consumers Energy Outages (Kent County) ----------
+async function loadOutages() {
+  const data = await fetch('/api/outages').then((r) => r.json());
+  state.outages = data;
+  $('#mapOutageCount').textContent = data.activeJobs ?? 0;
+  $('#gridCustOut').textContent = (data.customersOut ?? 0).toLocaleString();
+  $('#gridJobs').textContent = data.activeJobs ?? 0;
+  let uptime = '100%';
+  if (data.totalCustomers > 0 && (data.customersOut ?? 0) > 0) {
+    const raw = 100 - (data.customersOut / data.totalCustomers) * 100;
+    uptime = Math.min(99.99, Math.floor(raw * 100) / 100).toFixed(2) + '%';
+  }
+  $('#gridUptime').textContent = uptime;
+
+  const gb = $('#gridBadge');
+  if ((data.customersOut ?? 0) >= 500) {
+    gb.textContent = `${data.customersOut.toLocaleString()} Out`;
+    gb.className = 'status-pill danger';
+  } else if ((data.customersOut ?? 0) > 0) {
+    gb.textContent = `${data.customersOut} Out · ${data.activeJobs} Jobs`;
+    gb.className = 'status-pill warn';
+  } else {
+    gb.textContent = 'Grid Normal';
+    gb.className = 'status-pill ok';
+  }
+
+  // Plot outage centroids on Leaflet map
+  outageLayer.clearLayers();
+  for (const job of data.jobs || []) {
+    if (job.lat == null || job.lon == null) continue;
+    L.circleMarker([job.lat, job.lon], {
+      radius: Math.max(6, Math.min(18, 5 + Math.sqrt(job.customers || 1))),
+      color: '#ff9f0a',
+      weight: 2,
+      fillColor: '#ff453a',
+      fillOpacity: 0.42,
+    })
+      .bindPopup(
+        `<strong>⚡ Consumers Outage (${job.customers} cust.)</strong><br/>` +
+        `Cause: ${escapeHtml(job.cause)}<br/>` +
+        `Started: ${job.outageTimeMs ? `${fmtClockEst(job.outageTimeMs)} (${relTime(job.outageTimeMs)})` : '—'}<br/>` +
+        `Crew: ${job.crewAssigned ? 'Assigned' : 'Pending'}${job.etrMs ? ` · ETR ${fmtClockEst(job.etrMs)}` : ''}`
+      )
+      .addTo(outageLayer);
+  }
+
+  const list = $('#outageList');
+  if (!data.jobs?.length) {
+    list.innerHTML = `<p class="muted-empty">Zero active Consumers Energy outages in Kent County.</p>`;
+  } else {
+    list.innerHTML = data.jobs
+      .slice(0, 4)
+      .map(
+        (j) => `
+        <div class="feed-row ${j.customers >= 50 ? 'highlight-mil' : 'highlight-low'}" ${j.lat != null ? `data-lat="${j.lat}" data-lon="${j.lon}"` : ''}>
+          <div>
+            <div class="title">⚡ ${j.customers} cust · ${escapeHtml(j.cause)}</div>
+            <div class="meta">${j.crewAssigned ? 'Crew assigned' : 'Awaiting crew'}${j.etrMs ? ` · ETR ${fmtClockEst(j.etrMs)}` : ''}</div>
+          </div>
+          <div class="right tabular">${j.outageTimeMs ? relTime(j.outageTimeMs) : '—'}</div>
+        </div>`
+      )
+      .join('');
+    list.querySelectorAll('.feed-row[data-lat]').forEach((row) => {
+      row.addEventListener('click', () => {
+        map.flyTo([Number(row.dataset.lat), Number(row.dataset.lon)], 13, { duration: 0.8 });
+      });
+    });
+  }
+
+  const riverTs = state.telemetry?.river?.observedAt ? `USGS ${fmtClockEst(state.telemetry.river.observedAt)}` : '';
+  $('#tsGrid').innerHTML = `<span>CE Grid ${fmtClockEst(data.updatedAt)}</span><span>${riverTs}</span>`;
+  updateBoomBanner();
+}
+
+// ---------- The Rapid Live Bus Fleet ----------
+function makeBusIcon(b) {
+  return L.divIcon({
+    className: 'bus-icon',
+    html: `<div style="background:${escapeHtml(b.color)};color:#fff;border:1px solid rgba(255,255,255,0.65);border-radius:999px;padding:1px 5px;font-size:9px;font-weight:700;line-height:1.2;box-shadow:0 1px 6px rgba(0,0,0,0.85);white-space:nowrap;">${escapeHtml(b.routeAbbr || 'R')}</div>`,
+    iconSize: [24, 15],
+    iconAnchor: [12, 8],
+  });
+}
+
+async function loadTransit() {
+  const data = await fetch('/api/transit').then((r) => r.json());
+  state.transit = data;
+  $('#mapBusCount').textContent = data.busCount ?? 0;
+  $('#rapidBuses').textContent = data.busCount ?? 0;
+  $('#rapidRoutes').textContent = data.routeCount ?? 0;
+  $('#rapidOnTime').textContent = `${data.onTimePct ?? 100}%`;
+  $('#tsRapid').innerHTML = `<span>The Rapid ${fmtClockEst(data.updatedAt)}</span><span>${data.lateCount ?? 0} delayed</span>`;
+
+  busLayer.clearLayers();
+  for (const b of data.buses || []) {
+    L.marker([b.lat, b.lon], { icon: makeBusIcon(b) })
+      .bindPopup(
+        `<strong>Route ${escapeHtml(b.routeAbbr)} · ${escapeHtml(b.routeName)}</strong><br/>` +
+        `To: ${escapeHtml(b.destination || b.direction)}<br/>` +
+        `Speed: ${b.speedMph} mph · Status: ${escapeHtml(b.opStatus)}<br/>` +
+        `Last Stop: ${escapeHtml(b.lastStop || '—')}<br/>` +
+        `GPS: ${b.updatedAtMs ? `${fmtClockEst(b.updatedAtMs)} (${relTime(b.updatedAtMs)})` : '—'}`
+      )
+      .addTo(busLayer);
+  }
+}
+
 // ---------- Airspace ----------
 function makePlaneIcon(ac) {
   const color = ac.isEmergency || ac.isMil ? '#ff453a' : ac.isHeli ? '#bf5af2' : ac.isLow ? '#ff9f0a' : '#e5e7eb';
@@ -434,11 +748,14 @@ function makePlaneIcon(ac) {
 async function loadAirspace() {
   const data = await fetch('/api/airspace').then((r) => r.json());
   state.airspace = data;
+  skyline.update({ airspace: data });
+
   $('#mapAcCount').textContent = data.count;
   $('#statAcTotal').textContent = data.count;
   $('#statAcLow').textContent = data.lowFlyers;
   $('#statAcHeli').textContent = data.helicopters;
   $('#statAcMil').textContent = data.nearbyMil?.length ?? 0;
+  $('#tsAirspace').innerHTML = `<span>ADS-B.lol ${fmtClockEst(data.updatedAt)}</span><span>12s poll</span>`;
 
   const badge = $('#airBadge');
   if (data.emergencies > 0 || data.militaryLocal > 0) {
@@ -452,7 +769,6 @@ async function loadAirspace() {
     badge.className = 'status-pill ok';
   }
 
-  // Plot aircraft on map
   aircraftLayer.clearLayers();
   for (const ac of data.aircraft || []) {
     const m = L.marker([ac.lat, ac.lon], { icon: makePlaneIcon(ac) });
@@ -465,7 +781,6 @@ async function loadAirspace() {
     m.addTo(aircraftLayer);
   }
 
-  // Render list (prioritize military / emergency / low / closest)
   const sorted = [...(data.aircraft || [])].sort((a, b) => {
     const score = (x) => (x.isEmergency ? 0 : x.isMil ? 1 : x.isHeli ? 2 : x.isLow ? 3 : 4);
     if (score(a) !== score(b)) return score(a) - score(b);
@@ -480,12 +795,7 @@ async function loadAirspace() {
       .slice(0, 12)
       .map((ac) => {
         const cls = ac.isMil || ac.isEmergency ? 'highlight-mil' : ac.isLow || ac.isHeli ? 'highlight-low' : '';
-        const tags = [
-          ac.isMil ? 'MIL' : '',
-          ac.isHeli ? 'HELI' : '',
-          ac.isLow ? 'LOW' : '',
-          ac.type || '',
-        ].filter(Boolean).join(' · ');
+        const tags = [ac.isMil ? 'MIL' : '', ac.isHeli ? 'HELI' : '', ac.isLow ? 'LOW' : '', ac.type || ''].filter(Boolean).join(' · ');
         return `
           <div class="feed-row ${cls}" data-lat="${ac.lat}" data-lon="${ac.lon}">
             <div>
@@ -516,6 +826,7 @@ async function loadSeismic() {
   const data = await fetch('/api/seismic').then((r) => r.json());
   state.seismic = data;
   $('#quakeCount').textContent = `${data.local24hCount} in 24h · ${data.regionalCount30d} / 30d`;
+  $('#tsSeismic').innerHTML = `<span>USGS FDSN ${fmtClockEst(data.updatedAt)}</span><span>Soil via Open-Meteo</span>`;
 
   seismicLayer.clearLayers();
   for (const q of data.events || []) {
@@ -581,6 +892,7 @@ async function loadNews() {
   const data = await fetch('/api/news').then((r) => r.json());
   state.news = data;
   $('#incidentBadge').textContent = data.incidentCount ?? 0;
+  $('#tsNews').textContent = `SYNCED ${fmtClockEst(data.updatedAt).toUpperCase()}`;
   renderNews();
   updateBoomBanner();
 }
@@ -595,26 +907,28 @@ $$('.news-section .chip[data-news]').forEach((btn) => {
   });
 });
 
-// ---------- Boom Check Diagnostic ----------
+// ---------- Boom Check Diagnostic (5 Signals including Power Grid) ----------
 function updateBoomBanner() {
   const fq = state.telemetry?.frostQuake;
   const aq = state.telemetry?.airQuality;
   const air = state.airspace;
   const seis = state.seismic;
+  const out = state.outages;
 
   const causes = [];
-  if (fq && fq.score >= 45) causes.push(`Frost Quake conditions (${fq.level} · ${fq.score}/100)`);
+  if (fq && fq.score >= 45) causes.push(`Frost Quake risk (${fq.level} · ${fq.score}/100)`);
   if (seis && seis.local24hCount > 0) causes.push(`${seis.local24hCount} USGS seismic event(s) in 24h`);
-  if (air && (air.militaryLocal > 0 || air.lowFlyers > 0)) causes.push(`${air.militaryLocal} military / ${air.lowFlyers} low aircraft nearby`);
+  if (out && out.customersOut > 0) causes.push(`${out.customersOut.toLocaleString()} Kent power outages (${out.activeJobs} jobs)`);
+  if (air && (air.militaryLocal > 0 || air.lowFlyers > 0)) causes.push(`${air.militaryLocal} mil / ${air.lowFlyers} low aircraft`);
   if (aq?.smokeFlag) causes.push(`Elevated smoke / PM2.5 (${aq.pm25})`);
 
   $('#boomVerdict').textContent = causes.length
     ? `Active signals: ${causes.join(' • ')}`
-    : 'No active USGS quake, smoke plume, or military aircraft directly overhead — check Skyline Scan, Fire Scanner & r/grandrapids.';
+    : 'No active USGS quake, smoke plume, power surge, or military aircraft directly overhead — check Skyline Scan & r/grandrapids.';
 
   $('#boomGrid').innerHTML = `
     <div class="boom-pill">
-      <span class="k">Frost Quake (Cryoseism)</span>
+      <span class="k">Frost Quake</span>
       <strong>${fq ? `${fq.level} (${fq.score}/100)` : '—'}</strong>
       <span class="sub">${fq ? `${fq.dropF}°F drop · Soil ${fq.soil0F ?? '--'}°F` : ''}</span>
     </div>
@@ -624,12 +938,17 @@ function updateBoomBanner() {
       <span class="sub">${seis?.events?.[0] ? `Latest: M${seis.events[0].mag} (${seis.events[0].distMi} mi)` : 'Network quiet'}</span>
     </div>
     <div class="boom-pill">
-      <span class="k">Airspace Overhead</span>
-      <strong>${air ? `${air.lowFlyers} Low · ${air.militaryLocal} Mil` : '—'}</strong>
-      <span class="sub">${air ? `${air.count} aircraft within 40 nm · ${air.helicopters} helis` : ''}</span>
+      <span class="k">Kent Power Grid</span>
+      <strong>${out ? `${out.customersOut.toLocaleString()} Cust Out` : '—'}</strong>
+      <span class="sub">${out?.jobs?.[0] ? `${out.activeJobs} jobs · ${escapeHtml(out.jobs[0].cause)}` : 'Consumers grid nominal'}</span>
     </div>
     <div class="boom-pill">
-      <span class="k">Smoke &amp; Air Quality</span>
+      <span class="k">Airspace Overhead</span>
+      <strong>${air ? `${air.lowFlyers} Low · ${air.militaryLocal} Mil` : '—'}</strong>
+      <span class="sub">${air ? `${air.count} aircraft (40 nm) · ${air.helicopters} helis` : ''}</span>
+    </div>
+    <div class="boom-pill">
+      <span class="k">Smoke &amp; AQI</span>
       <strong>${aq ? (aq.smokeFlag ? 'Elevated Smoke' : `Clear (AQI ${aq.usAqi})`) : '—'}</strong>
       <span class="sub">${aq ? `PM2.5: ${aq.pm25} · CO: ${Math.round(aq.co)} µg/m³` : ''}</span>
     </div>
@@ -644,7 +963,6 @@ $('#btnBoomCheck').addEventListener('click', () => {
 });
 $('#btnCloseBoom').addEventListener('click', () => $('#boomBanner').classList.add('hidden'));
 
-// Track external dispatch & community quick-links
 $$('.qlink, .boom-actions a').forEach((a) => {
   a.addEventListener('click', () => {
     const label = a.querySelector('strong')?.textContent?.trim() || a.textContent.trim();
@@ -652,7 +970,7 @@ $$('.qlink, .boom-actions a').forEach((a) => {
   });
 });
 
-// ---------- 30-Day Diary Modal ----------
+// ---------- 30-Day Diary Modal & Diary-Powered Sparklines ----------
 const KIND_LABELS = {
   page_view: 'Dashboard Visits',
   camera_open: 'Camera Views',
@@ -708,16 +1026,27 @@ function catClass(cat) {
   return '';
 }
 
-async function loadDiary() {
+function updateDiarySparklines(diaryData) {
+  const snaps = [...(diaryData?.cityDiary?.recent || [])].reverse();
+  const frostVals = snaps.map((s) => s.frostScore).filter((v) => v != null);
+  const riverVals = snaps.map((s) => s.riverFt).filter((v) => v != null);
+  drawSparkline($('#sparkFrost'), frostVals, '#ff9f0a');
+  drawSparkline($('#sparkRiver'), riverVals, '#30d158');
+}
+
+async function loadDiary(renderModal = true) {
   try {
     const data = await fetch('/api/diary').then((r) => r.json());
+    state.diary = data;
+    updateDiarySparklines(data);
+    if (!renderModal) return;
+
     const h = data.habits || {};
     const c = data.cityDiary || {};
     const fb = data.feedback || {};
 
     $('#diaryFbCount').textContent = fb.total ?? 0;
 
-    // Tab 1: Habits
     const topKind = h.byKind?.[0] ? (KIND_LABELS[h.byKind[0].kind] || h.byKind[0].kind) : '—';
     $('#habitStats').innerHTML = `
       <div class="mini-stat"><span class="k">30d Interactions</span><strong class="tabular">${h.totalEvents ?? 0}</strong></div>
@@ -739,7 +1068,6 @@ async function loadDiary() {
       })
       .join('');
 
-    // Tab 2: City Diary
     $('#cityDiaryStats').innerHTML = `
       <div class="mini-stat"><span class="k">30d Snapshots</span><strong class="tabular">${c.snapshotCount ?? 0}</strong></div>
       <div class="mini-stat"><span class="k">30d Low Temp</span><strong class="tabular">${c.minTempF != null ? Math.round(c.minTempF) + '°F' : '—'}</strong></div>
@@ -747,9 +1075,9 @@ async function loadDiary() {
       <div class="mini-stat"><span class="k">Peak US AQI</span><strong class="tabular">${c.maxAqi != null ? c.maxAqi : '—'}</strong></div>
     `;
 
-    const snaps = c.recent || [];
+    const snaps = (c.recent || []).slice(0, 24);
     if (!snaps.length) {
-      $('#cityDiaryRows').innerHTML = `<tr><td colspan="8" class="muted-empty">First 15-minute city telemetry snapshot is recording shortly…</td></tr>`;
+      $('#cityDiaryRows').innerHTML = `<tr><td colspan="9" class="muted-empty">First 15-minute city telemetry snapshot is recording shortly…</td></tr>`;
     } else {
       $('#cityDiaryRows').innerHTML = snaps
         .map(
@@ -757,6 +1085,7 @@ async function loadDiary() {
           <tr class="tabular">
             <td>${escapeHtml(fmtEst(s.ts))}</td>
             <td>${s.tempF != null ? Math.round(s.tempF) + '°F' : '—'}</td>
+            <td>${s.pressureHpa != null ? s.pressureHpa.toFixed(1) + ' hPa' : '—'}</td>
             <td>${s.frostScore != null ? `${escapeHtml(s.frostLevel)} (${s.frostScore})` : '—'}</td>
             <td>${s.aqi != null ? `${s.aqi}` : '—'}${s.pm25 != null ? ` · ${s.pm25}` : ''}</td>
             <td>${s.riverFt != null ? s.riverFt.toFixed(2) + ' ft' : '—'}</td>
@@ -768,7 +1097,6 @@ async function loadDiary() {
         .join('');
     }
 
-    // Tab 3: Feedback Inbox
     const items = fb.items || [];
     if (!items.length) {
       $('#diaryFeedbackList').innerHTML = `<p class="muted-empty">No feedback logged yet. Click "+ Leave Feedback" to drop a note, camera request, or boom report.</p>`;
@@ -790,8 +1118,8 @@ async function loadDiary() {
         )
         .join('');
     }
-  } catch (e) {
-    showToast('Failed to load 30-day diary', true);
+  } catch (_) {
+    if (renderModal) showToast('Failed to load 30-day diary', true);
   }
 }
 
@@ -806,7 +1134,7 @@ function setDiaryTab(tab) {
 function openDiaryModal(tab = 'habits') {
   setDiaryTab(tab);
   $('#diaryModal').classList.remove('hidden');
-  loadDiary();
+  loadDiary(true);
 }
 
 function closeDiaryModal() {
@@ -814,7 +1142,7 @@ function closeDiaryModal() {
 }
 
 $('#btnDiary').addEventListener('click', () => openDiaryModal('habits'));
-$('#btnDiaryRefresh').addEventListener('click', loadDiary);
+$('#btnDiaryRefresh').addEventListener('click', () => loadDiary(true));
 $('#btnCloseDiary').addEventListener('click', closeDiaryModal);
 $('#diaryModalBackdrop').addEventListener('click', closeDiaryModal);
 $$('#diaryTabs .seg-tab').forEach((btn) => {
@@ -832,6 +1160,7 @@ function buildFeedbackContext() {
   if (fq) parts.push(`frost=${fq.level}(${fq.score})`);
   const wx = state.telemetry?.weather;
   if (wx?.tempF != null) parts.push(`temp=${Math.round(wx.tempF)}F`);
+  if (state.outages) parts.push(`outages=${state.outages.customersOut}`);
   if (state.airspace) parts.push(`ac=${state.airspace.count}`);
   return parts.join(' · ');
 }
@@ -907,7 +1236,20 @@ async function syncAll(manual = false) {
   if (manual) trackEvent('manual_sync', 'topbar');
   const btn = $('#btnRefreshAll');
   btn.textContent = '↻ Syncing…';
-  await Promise.allSettled([loadCameras(), loadTelemetry(), loadAirspace(), loadSeismic(), loadRadar(), loadNews()]);
+  await Promise.allSettled([
+    loadCameras(),
+    loadTelemetry(),
+    loadAirspace(),
+    loadSeismic(),
+    loadOutages(),
+    loadTransit(),
+    loadRadar(),
+    loadNews(),
+    loadDiary(false),
+  ]);
+  const nowStr = fmtClockEst(Date.now());
+  $('#lastSyncText').textContent = `Synced ${nowStr}`;
+  $('#mapSyncTs').textContent = `SYNCED ${nowStr.toUpperCase()}`;
   btn.textContent = '↻ Sync';
 }
 
@@ -917,7 +1259,10 @@ trackEvent('page_view', 'dashboard');
 syncAll(false);
 setInterval(loadAirspace, 12000);
 setInterval(refreshVisibleCameraImages, 15000);
+setInterval(loadTransit, 20000);
+setInterval(loadOutages, 90000);
 setInterval(loadTelemetry, 120000);
 setInterval(loadSeismic, 120000);
 setInterval(loadNews, 120000);
 setInterval(loadRadar, 180000);
+setInterval(() => loadDiary(false), 300000);

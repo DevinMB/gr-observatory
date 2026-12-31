@@ -40,6 +40,8 @@ pub struct TelemetrySnapshot {
     pub ts: i64,
     #[serde(rename = "tempF")]
     pub temp_f: Option<f64>,
+    #[serde(rename = "pressureHpa")]
+    pub pressure_hpa: Option<f64>,
     #[serde(rename = "frostScore")]
     pub frost_score: Option<i64>,
     #[serde(rename = "frostLevel")]
@@ -101,6 +103,7 @@ impl DiaryStore {
                 id           INTEGER PRIMARY KEY AUTOINCREMENT,
                 ts           INTEGER NOT NULL,
                 temp_f       REAL,
+                pressure_hpa REAL,
                 frost_score  INTEGER,
                 frost_level  TEXT NOT NULL DEFAULT '',
                 aqi          INTEGER,
@@ -125,6 +128,9 @@ impl DiaryStore {
             "#,
         )
         .map_err(|e| format!("sqlite schema init failed: {e}"))?;
+
+        // Idempotent migration for existing v1.1 SQLite files
+        let _ = conn.execute("ALTER TABLE telemetry_diary ADD COLUMN pressure_hpa REAL", []);
 
         Ok(Self {
             conn: Arc::new(Mutex::new(conn)),
@@ -191,11 +197,12 @@ impl DiaryStore {
     pub fn record_telemetry_snapshot(&self, snap: &TelemetrySnapshot) -> Result<(), String> {
         let conn = self.conn.lock().map_err(|_| "db lock poisoned".to_string())?;
         conn.execute(
-            "INSERT INTO telemetry_diary (ts, temp_f, frost_score, frost_level, aqi, pm25, river_ft, kp, ac_count, low_flyers, local_quakes)
-             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11)",
+            "INSERT INTO telemetry_diary (ts, temp_f, pressure_hpa, frost_score, frost_level, aqi, pm25, river_ft, kp, ac_count, low_flyers, local_quakes)
+             VALUES (?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9, ?10, ?11, ?12)",
             params![
                 snap.ts,
                 snap.temp_f,
+                snap.pressure_hpa,
                 snap.frost_score,
                 clamp_str(&snap.frost_level, 24),
                 snap.aqi,
@@ -353,8 +360,8 @@ impl DiaryStore {
         {
             let mut stmt = conn
                 .prepare(
-                    "SELECT ts, temp_f, frost_score, frost_level, aqi, pm25, river_ft, kp, ac_count, low_flyers, local_quakes
-                     FROM telemetry_diary WHERE ts >= ?1 ORDER BY ts DESC LIMIT 24",
+                    "SELECT ts, temp_f, pressure_hpa, frost_score, frost_level, aqi, pm25, river_ft, kp, ac_count, low_flyers, local_quakes
+                     FROM telemetry_diary WHERE ts >= ?1 ORDER BY ts DESC LIMIT 96",
                 )
                 .map_err(|e| format!("query recent_telemetry: {e}"))?;
             let rows = stmt
@@ -362,15 +369,16 @@ impl DiaryStore {
                     Ok(TelemetrySnapshot {
                         ts: r.get(0)?,
                         temp_f: r.get(1)?,
-                        frost_score: r.get(2)?,
-                        frost_level: r.get(3)?,
-                        aqi: r.get(4)?,
-                        pm25: r.get(5)?,
-                        river_ft: r.get(6)?,
-                        kp: r.get(7)?,
-                        ac_count: r.get(8)?,
-                        low_flyers: r.get(9)?,
-                        local_quakes: r.get(10)?,
+                        pressure_hpa: r.get(2)?,
+                        frost_score: r.get(3)?,
+                        frost_level: r.get(4)?,
+                        aqi: r.get(5)?,
+                        pm25: r.get(6)?,
+                        river_ft: r.get(7)?,
+                        kp: r.get(8)?,
+                        ac_count: r.get(9)?,
+                        low_flyers: r.get(10)?,
+                        local_quakes: r.get(11)?,
                     })
                 })
                 .map_err(|e| format!("map recent_telemetry: {e}"))?;
