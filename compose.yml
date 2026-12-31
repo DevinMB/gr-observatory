@@ -1,0 +1,28 @@
+services:
+  gr-observatory:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: ghcr.io/devinmb/gr-observatory:main
+    container_name: gr-observatory
+    restart: unless-stopped
+    ports:
+      - "4190:4190"
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "4190"
+      STATIC_DIR: "/app/public"
+      RUST_LOG: "gr_observatory=info"
+    read_only: true
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    deploy:
+      resources:
+        limits:
+          cpus: "0.5"
+          memory: 128M
+        reservations:
+          cpus: "0.1"
+          memory: 32M
